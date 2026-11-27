@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Completing Sign In</title>
+  </head>
+  <body style="font-family: system-ui, -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #0B1120; color: #F8FAFC;">
+    <p style="font-size: 14px;">Completing Google sign-in…</p>
+    <script>
+      (function () {
+        var payload = {
+          type: 'SUPABASE_OAUTH_CALLBACK',
+          search: window.location.search || '',
+          hash: window.location.hash || ''
+        };
+        try {
+          window.localStorage.setItem('truthlens_supabase_oauth_result', JSON.stringify(payload));
+        } catch (e) {}
+        try {
+          if (typeof BroadcastChannel !== 'undefined') {
+            var ch = new BroadcastChannel('truthlens_supabase_oauth');
+            ch.postMessage(payload);
+            ch.close();
+          }
+        } catch (e) {}
+        var isPopup = (window.opener && !window.opener.closed) || window.name === 'truthlens_google_oauth';
+        if (window.opener && !window.opener.closed) {
+          try {
+            window.opener.postMessage(payload, '*');
+          } catch (e) {}
+        }
+        if (isPopup) {
+          setTimeout(function () {
+            window.close();
+          }, 150);
+        } else {
+          window.location.replace('/' + (window.location.search || '') + (window.location.hash || ''));
+        }
+      })();
+    </script>
+  </body>
+</html>

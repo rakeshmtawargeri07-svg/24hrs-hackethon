@@ -17,6 +17,7 @@ export const supabase = createClient(supabaseProjectUrl, SUPABASE_PUBLIC_KEY, {
 });
 
 const OAUTH_CHANNEL_NAME = 'truthlens_supabase_oauth';
+const OAUTH_STORAGE_KEY = 'truthlens_supabase_oauth_result';
 
 /**
  * Initiates Google OAuth via Supabase using a popup window (required inside
@@ -27,6 +28,14 @@ const OAUTH_CHANNEL_NAME = 'truthlens_supabase_oauth';
 export async function signInWithGoogle() {
   const redirectTo =
     typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : undefined;
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(OAUTH_STORAGE_KEY);
+    } catch {
+      // ignore storage access issues
+    }
+  }
 
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
@@ -86,6 +95,7 @@ export async function signInWithGoogle() {
 
     const cleanup = () => {
       window.removeEventListener('message', onMessage);
+      window.removeEventListener('storage', onStorage);
       if (channel) {
         try {
           channel.close();
@@ -101,6 +111,11 @@ export async function signInWithGoogle() {
       if (closeGraceTimer) {
         clearTimeout(closeGraceTimer);
         closeGraceTimer = null;
+      }
+      try {
+        window.localStorage.removeItem(OAUTH_STORAGE_KEY);
+      } catch {
+        // ignore
       }
     };
 
@@ -137,9 +152,18 @@ export async function signInWithGoogle() {
         if (code) {
           const { data: sessionData, error: exchangeError } =
             await supabase.auth.exchangeCodeForSession(code);
+          if (sessionData?.session) {
+            resolve({ session: sessionData.session, error: null });
+            return;
+          }
+          const { data: fallbackData } = await supabase.auth.getSession();
+          if (fallbackData?.session) {
+            resolve({ session: fallbackData.session, error: null });
+            return;
+          }
           resolve({
-            session: sessionData?.session ?? null,
-            error: exchangeError ?? null,
+            session: null,
+            error: exchangeError ?? new Error('Google sign-in did not return an active session.'),
           });
           return;
         }
@@ -155,6 +179,12 @@ export async function signInWithGoogle() {
             session: sessionData?.session ?? null,
             error: setError ?? null,
           });
+          return;
+        }
+
+        const { data: existingData } = await supabase.auth.getSession();
+        if (existingData?.session) {
+          resolve({ session: existingData.session, error: null });
           return;
         }
 
@@ -174,13 +204,34 @@ export async function signInWithGoogle() {
      * @param {MessageEvent} event
      */
     const onMessage = (event) => {
-      if (event.origin !== window.location.origin) return;
+      if (
+        event.origin !== window.location.origin &&
+        !event.origin.endsWith('.run.app')
+      ) {
+        return;
+      }
       if (event.data?.type === 'SUPABASE_OAUTH_CALLBACK') {
         void handleCallbackPayload(event.data);
       }
     };
 
+    /**
+     * @param {StorageEvent} event
+     */
+    const onStorage = (event) => {
+      if (event.key !== OAUTH_STORAGE_KEY || !event.newValue) return;
+      try {
+        const parsed = JSON.parse(event.newValue);
+        if (parsed?.type === 'SUPABASE_OAUTH_CALLBACK') {
+          void handleCallbackPayload(parsed);
+        }
+      } catch {
+        // ignore malformed storage payload
+      }
+    };
+
     window.addEventListener('message', onMessage);
+    window.addEventListener('storage', onStorage);
 
     if (typeof BroadcastChannel !== 'undefined') {
       try {
@@ -196,19 +247,45 @@ export async function signInWithGoogle() {
     }
 
     closePoll = setInterval(() => {
+      try {
+        const storedRaw = window.localStorage.getItem(OAUTH_STORAGE_KEY);
+        if (storedRaw && !settled) {
+          const parsed = JSON.parse(storedRaw);
+          if (parsed?.type === 'SUPABASE_OAUTH_CALLBACK') {
+            void handleCallbackPayload(parsed);
+            return;
+          }
+        }
+      } catch {
+        // ignore
+      }
+
       if (popup.closed && !settled && !closeGraceTimer) {
-        closeGraceTimer = setTimeout(() => {
+        closeGraceTimer = setTimeout(async () => {
           if (settled) return;
+          try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            if (sessionData?.session) {
+              settled = true;
+              cleanup();
+              resolve({ session: sessionData.session, error: null });
+              return;
+            }
+          } catch {
+            // ignore
+          }
           settled = true;
           cleanup();
           resolve({
             session: null,
             error: new Error('Google sign-in window was closed before completing.'),
           });
-        }, 500);
+        }, 650);
       }
     }, 350);
   });
 }
+
+export const loginWithGoogle = signInWithGoogle;
 
 export default supabase;

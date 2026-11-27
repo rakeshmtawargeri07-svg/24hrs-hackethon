@@ -68,6 +68,9 @@ export function formatSupabaseAuthError(err: unknown): string {
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Too many attempts. Please wait a moment and try again.';
   }
+  if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
+    return 'Google sign-in is not enabled in your Supabase project yet. Enable the Google provider in Supabase Authentication -> Providers.';
+  }
 
   return raw || 'Authentication failed. Please try again.';
 }

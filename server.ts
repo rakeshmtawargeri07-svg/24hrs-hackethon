@@ -776,17 +776,25 @@ async function startServer() {
           hash: window.location.hash || ''
         };
         try {
+          window.localStorage.setItem('truthlens_supabase_oauth_result', JSON.stringify(payload));
+        } catch (e) {}
+        try {
           if (typeof BroadcastChannel !== 'undefined') {
             var ch = new BroadcastChannel('truthlens_supabase_oauth');
             ch.postMessage(payload);
             ch.close();
           }
         } catch (e) {}
+        var isPopup = (window.opener && !window.opener.closed) || window.name === 'truthlens_google_oauth';
         if (window.opener && !window.opener.closed) {
           try {
-            window.opener.postMessage(payload, window.location.origin);
+            window.opener.postMessage(payload, '*');
           } catch (e) {}
-          window.close();
+        }
+        if (isPopup) {
+          setTimeout(function () {
+            window.close();
+          }, 150);
         } else {
           window.location.replace('/' + (window.location.search || '') + (window.location.hash || ''));
         }

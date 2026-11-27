@@ -116,14 +116,50 @@ function TruthLensRoot() {
   }, [navigate]);
 
   useEffect(() => {
+    const isPopup =
+      Boolean(window.opener && !window.opener.closed) ||
+      window.name === 'truthlens_google_oauth';
+    const hasOAuthParams =
+      window.location.search.includes('code=') ||
+      window.location.search.includes('error=') ||
+      window.location.hash.includes('access_token=');
+
+    if (isPopup && hasOAuthParams) {
+      const payload = {
+        type: 'SUPABASE_OAUTH_CALLBACK',
+        search: window.location.search || '',
+        hash: window.location.hash || '',
+      };
+      try {
+        window.localStorage.setItem('truthlens_supabase_oauth_result', JSON.stringify(payload));
+      } catch {
+        // ignore
+      }
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel('truthlens_supabase_oauth');
+          ch.postMessage(payload);
+          ch.close();
+        }
+      } catch {
+        // ignore
+      }
+      if (window.opener && !window.opener.closed) {
+        try {
+          window.opener.postMessage(payload, '*');
+        } catch {
+          // ignore
+        }
+      }
+      setTimeout(() => window.close(), 150);
+      return;
+    }
+
     if (loading) return;
     if (!user && (showWorkspace || PRIVATE_PATHS.has(pathname))) {
       redirectToLogin();
       return;
     }
-    const hasOAuthParams =
-      window.location.search.includes('code=') ||
-      window.location.hash.includes('access_token=');
     if (user && hasOAuthParams) {
       window.history.replaceState(null, '', '/');
       setPathname('/');

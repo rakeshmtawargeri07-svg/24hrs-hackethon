@@ -1,8 +1,27 @@
+import { handleDirectSupabaseRequest } from './supabaseDirect';
+
 export interface AuthTokenUser {
   getIdToken: () => Promise<string>;
 }
 
+const API_BASE = ((import.meta as any).env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
+let backendMode: 'unknown' | 'express' | 'static' = 'unknown';
+
+function resolveUrl(url: string): string {
+  if (url.startsWith('http://') || url.startsWith('https://')) return url;
+  return API_BASE ? `${API_BASE}${url}` : url;
+}
+
+function looksLikeSpaIndexHtml(rawText: string, contentType: string): boolean {
+  const trimmed = rawText.trimStart().toLowerCase();
+  return (
+    trimmed.includes('<div id="root">') ||
+    trimmed.includes('truthlens — multimodal digital forensics') ||
+    (contentType.includes('text/html') && trimmed.includes('<script type="module"'))
+  );
+}
 
 function isNetworkFailure(err: unknown): boolean {
   if (!(err instanceof Error)) return true;
@@ -17,9 +36,9 @@ function isNetworkFailure(err: unknown): boolean {
   );
 }
 
-async function pingHealth(): Promise<'ok' | 'auth_redirect' | 'warming' | 'down'> {
+async function pingHealth(): Promise<'ok' | 'static' | 'auth_redirect' | 'warming' | 'down'> {
   try {
-    const res = await fetch('/api/health', {
+    const res = await fetch(resolveUrl('/api/health'), {
       method: 'GET',
       cache: 'no-store',
       redirect: 'manual',
@@ -27,22 +46,40 @@ async function pingHealth(): Promise<'ok' | 'auth_redirect' | 'warming' | 'down'
     if (res.type === 'opaqueredirect') {
       return 'auth_redirect';
     }
+    if (res.status === 404 || res.status === 405) {
+      backendMode = 'static';
+      return 'static';
+    }
     if (!res.ok) {
       return 'warming';
     }
+    const contentType = res.headers.get('content-type') || '';
     const text = await res.text();
+    if (looksLikeSpaIndexHtml(text, contentType)) {
+      backendMode = 'static';
+      return 'static';
+    }
     const parsed = JSON.parse(text);
-    return parsed?.ok ? 'ok' : 'warming';
+    if (parsed?.ok) {
+      backendMode = 'express';
+      return 'ok';
+    }
+    return 'warming';
   } catch (err) {
     return isNetworkFailure(err) ? 'down' : 'warming';
   }
 }
 
-export async function ensureServerReady(maxWaitMs = 12_000): Promise<'ok' | 'auth_redirect' | 'timeout'> {
+export async function ensureServerReady(
+  maxWaitMs = 12_000
+): Promise<'ok' | 'auth_redirect' | 'timeout'> {
+  if (backendMode === 'static') {
+    return 'ok';
+  }
   const deadline = Date.now() + maxWaitMs;
   while (Date.now() < deadline) {
     const status = await pingHealth();
-    if (status === 'ok') return 'ok';
+    if (status === 'ok' || status === 'static') return 'ok';
     if (status === 'auth_redirect') return 'auth_redirect';
     await new Promise((r) => setTimeout(r, 700));
   }
@@ -54,6 +91,10 @@ export async function apiFetch<T>(
   url: string,
   options: RequestInit = {}
 ): Promise<T> {
+  if (backendMode === 'static') {
+    return handleDirectSupabaseRequest<T>(url, options);
+  }
+
   const maxAttempts = 3;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -69,7 +110,7 @@ export async function apiFetch<T>(
     let netErr: unknown = null;
 
     try {
-      res = await fetch(url, {
+      res = await fetch(resolveUrl(url), {
         ...options,
         headers,
         redirect: 'manual',
@@ -92,6 +133,14 @@ export async function apiFetch<T>(
       rawText = await res.text();
       const contentType = res.headers.get('content-type') || '';
       const trimmed = rawText.trimStart();
+
+      if (res.status === 404 || looksLikeSpaIndexHtml(rawText, contentType)) {
+        const health = await pingHealth();
+        if (health === 'static') {
+          return handleDirectSupabaseRequest<T>(url, options);
+        }
+      }
+
       isHtmlWarmup =
         contentType.includes('text/html') ||
         trimmed.startsWith('<!DOCTYPE') ||
@@ -105,6 +154,9 @@ export async function apiFetch<T>(
           throw new Error(
             'Your preview session expired. Please click the Reload icon (↻) at the top of the preview bar, then run your check again.'
           );
+        }
+        if ((backendMode as string) === 'static') {
+          return handleDirectSupabaseRequest<T>(url, options);
         }
         if (readiness === 'ok') {
           continue;
@@ -146,6 +198,7 @@ export async function apiFetch<T>(
       throw new Error(data?.error || `Request failed with status ${res.status}`);
     }
 
+    backendMode = 'express';
     return data as T;
   }
 

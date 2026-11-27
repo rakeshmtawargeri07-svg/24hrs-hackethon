@@ -18,7 +18,7 @@ export interface FindingRegion {
 }
 
 export interface UserProfile {
-  id: number;
+  id: string;
   uid: string;
   email: string;
   displayName: string | null;
@@ -78,7 +78,7 @@ export interface CrossModalCorrelation {
 export interface InvestigationSummary {
   id: number;
   caseCode: string;
-  userId: number;
+  userId: string;
   title: string;
   description: string;
   overallAssessment: ForensicClassification;
@@ -99,7 +99,7 @@ export interface InvestigationDetail extends Omit<InvestigationSummary, 'evidenc
 
 export interface ActivityLog {
   id: number;
-  userId: number;
+  userId: string;
   investigationId: number | null;
   actionType: string;
   description: string;

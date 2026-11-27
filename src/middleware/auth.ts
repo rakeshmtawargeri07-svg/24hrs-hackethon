@@ -1,24 +1,8 @@
-import { createClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { NextFunction, Request, Response } from 'express';
 import { getOrCreateUser } from '../db/users.ts';
-import { SUPABASE_PUBLIC_KEY, supabaseProjectUrl } from '../supabaseClient.js';
-
-const serverSupabaseUrl = (process.env.SUPABASE_URL || supabaseProjectUrl).replace(
-  /\/rest\/v1\/?$/,
-  ''
-);
-const serverSupabaseKey =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.SUPABASE_PUBLIC_KEY ||
-  SUPABASE_PUBLIC_KEY;
-
-const serverSupabase = createClient(serverSupabaseUrl, serverSupabaseKey, {
-  auth: {
-    persistSession: false,
-    autoRefreshToken: false,
-    detectSessionInUrl: false,
-  },
-});
+import { createUserSupabaseClient, serverSupabaseAuth } from '../lib/supabaseServer.ts';
+import type { UserProfile } from '../types/forensics.ts';
 
 export interface AuthenticatedUser {
   uid: string;
@@ -29,7 +13,8 @@ export interface AuthenticatedUser {
 
 export interface AuthRequest extends Request {
   user?: AuthenticatedUser;
-  dbUser?: Awaited<ReturnType<typeof getOrCreateUser>>;
+  dbUser?: UserProfile;
+  supabaseClient?: SupabaseClient;
 }
 
 export const requireAuth = async (
@@ -49,7 +34,7 @@ export const requireAuth = async (
 
   let verifiedUser: AuthenticatedUser;
   try {
-    const { data, error } = await serverSupabase.auth.getUser(token);
+    const { data, error } = await serverSupabaseAuth.auth.getUser(token);
     if (error || !data?.user) {
       return res.status(401).json({ error: 'Unauthorized: Invalid or expired token' });
     }
@@ -81,8 +66,11 @@ export const requireAuth = async (
   }
 
   try {
+    const supabaseClient = createUserSupabaseClient(token);
     req.user = verifiedUser;
+    req.supabaseClient = supabaseClient;
     req.dbUser = await getOrCreateUser(
+      supabaseClient,
       verifiedUser.uid,
       verifiedUser.email,
       verifiedUser.name ?? null,

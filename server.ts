@@ -7,6 +7,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   createInvestigationRecord,
+  deleteUserEvidenceItem,
   deleteUserInvestigation,
   getInvestigationDetail,
   getUserDashboardData,
@@ -16,9 +17,17 @@ import {
   replaceCrossModalCorrelations,
   updateInvestigationSynthesis,
 } from './src/db/investigations.ts';
-import { EvidenceModality } from './src/db/schema.ts';
 import { updateUserSettings } from './src/db/users.ts';
+import {
+  buildUserStoragePath,
+  createSignedFileUrl,
+  downloadFromAppFiles,
+  isStorageObjectPath,
+  removeFromAppFiles,
+  uploadToAppFiles,
+} from './src/lib/supabaseStorage.ts';
 import { AuthRequest, requireAuth } from './src/middleware/auth.ts';
+import type { EvidenceModality } from './src/types/forensics.ts';
 import { analyzeAudioEvidence, AudioAcousticFeatures } from './src/services/analyzers/audioForensics.ts';
 import { correlateInvestigationEvidence } from './src/services/analyzers/crossModalCorrelator.ts';
 import { compareRealVsSuspiciousImages } from './src/services/analyzers/imageComparison.ts';
@@ -103,6 +112,7 @@ async function startServer() {
   app.patch('/api/me/settings', requireAuth, async (req: AuthRequest, res) => {
     try {
       const dbUser = req.dbUser!;
+      const sb = req.supabaseClient!;
       const {
         displayName,
         analystOrganization,
@@ -110,7 +120,7 @@ async function startServer() {
         includeLimitationsInExports,
       } = req.body ?? {};
 
-      const updated = await updateUserSettings(dbUser.id, {
+      const updated = await updateUserSettings(sb, dbUser.uid, {
         ...(typeof displayName === 'string' ? { displayName: displayName.trim() } : {}),
         ...(typeof analystOrganization === 'string'
           ? { analystOrganization: analystOrganization.trim() || 'Independent Forensic Unit' }
@@ -123,8 +133,8 @@ async function startServer() {
           : {}),
       });
 
-      await logUserActivity({
-        userId: dbUser.id,
+      await logUserActivity(sb, {
+        userId: dbUser.uid,
         actionType: 'settings_updated',
         description: 'Updated forensic workspace preferences and reporting thresholds.',
       });
@@ -138,7 +148,7 @@ async function startServer() {
   // Dashboard metrics, investigation history, evidence index, and activity logs
   app.get('/api/dashboard', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const data = await getUserDashboardData(req.dbUser!.id);
+      const data = await getUserDashboardData(req.supabaseClient!, req.dbUser!.uid);
       res.json(data);
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Failed to load dashboard.' });
@@ -152,13 +162,38 @@ async function startServer() {
       if (!Number.isFinite(id)) {
         return res.status(400).json({ error: 'Invalid investigation ID.' });
       }
-      const detail = await getInvestigationDetail(req.dbUser!.id, id);
+      const detail = await getInvestigationDetail(req.supabaseClient!, req.dbUser!.uid, id);
       if (!detail) {
         return res.status(404).json({ error: 'Investigation not found.' });
       }
       res.json({ investigation: detail });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Failed to load investigation.' });
+    }
+  });
+
+  // Update investigation title or description
+  app.patch('/api/investigations/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isFinite(id)) {
+        return res.status(400).json({ error: 'Invalid investigation ID.' });
+      }
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : undefined;
+      const description =
+        typeof req.body?.description === 'string' ? req.body.description.trim() : undefined;
+
+      const updated = await updateInvestigationSynthesis(req.supabaseClient!, req.dbUser!.uid, id, {
+        ...(title ? { title } : {}),
+        ...(description !== undefined ? { description } : {}),
+      });
+      if (!updated) {
+        return res.status(404).json({ error: 'Investigation not found.' });
+      }
+      const detail = await getInvestigationDetail(req.supabaseClient!, req.dbUser!.uid, id);
+      res.json({ investigation: detail });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to update investigation.' });
     }
   });
 
@@ -169,7 +204,7 @@ async function startServer() {
       if (!Number.isFinite(id)) {
         return res.status(400).json({ error: 'Invalid investigation ID.' });
       }
-      const deleted = await deleteUserInvestigation(req.dbUser!.id, id);
+      const deleted = await deleteUserInvestigation(req.supabaseClient!, req.dbUser!.uid, id);
       if (!deleted) {
         return res.status(404).json({ error: 'Investigation not found.' });
       }
@@ -179,18 +214,36 @@ async function startServer() {
     }
   });
 
+  // Delete a single evidence item and its Supabase Storage files
+  app.delete('/api/evidence/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isFinite(id)) {
+        return res.status(400).json({ error: 'Invalid evidence ID.' });
+      }
+      const deleted = await deleteUserEvidenceItem(req.supabaseClient!, req.dbUser!.uid, id);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Evidence item not found.' });
+      }
+      res.json({ deletedId: deleted.id });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to delete evidence item.' });
+    }
+  });
+
   // Log PDF export
   app.post('/api/investigations/:id/log-export', requireAuth, async (req: AuthRequest, res) => {
     try {
       const id = Number(req.params.id);
+      const sb = req.supabaseClient!;
       const detail = Number.isFinite(id)
-        ? await getInvestigationDetail(req.dbUser!.id, id)
+        ? await getInvestigationDetail(sb, req.dbUser!.uid, id)
         : null;
       if (!detail) {
         return res.status(404).json({ error: 'Investigation not found.' });
       }
-      await logUserActivity({
-        userId: req.dbUser!.id,
+      await logUserActivity(sb, {
+        userId: req.dbUser!.uid,
         investigationId: detail.id,
         actionType: 'report_exported',
         description: `Exported forensic PDF dossier for ${detail.caseCode} (${detail.title}).`,
@@ -205,8 +258,9 @@ async function startServer() {
   app.post('/api/investigations/:id/correlate', requireAuth, async (req: AuthRequest, res) => {
     try {
       const id = Number(req.params.id);
+      const sb = req.supabaseClient!;
       const detail = Number.isFinite(id)
-        ? await getInvestigationDetail(req.dbUser!.id, id)
+        ? await getInvestigationDetail(sb, req.dbUser!.uid, id)
         : null;
       if (!detail) {
         return res.status(404).json({ error: 'Investigation not found.' });
@@ -227,8 +281,8 @@ async function startServer() {
         })),
       });
 
-      await replaceCrossModalCorrelations(detail.id, synthesis.correlations);
-      await updateInvestigationSynthesis(detail.id, {
+      await replaceCrossModalCorrelations(sb, req.dbUser!.uid, detail.id, synthesis.correlations);
+      await updateInvestigationSynthesis(sb, req.dbUser!.uid, detail.id, {
         overallAssessment: synthesis.overallAssessment,
         overallConfidence: synthesis.overallConfidence,
         summary: synthesis.summary,
@@ -236,14 +290,14 @@ async function startServer() {
         recommendations: synthesis.recommendations,
       });
 
-      await logUserActivity({
-        userId: req.dbUser!.id,
+      await logUserActivity(sb, {
+        userId: req.dbUser!.uid,
         investigationId: detail.id,
         actionType: 'analysis_completed',
         description: `Re-ran cross-modal correlation on ${detail.caseCode}.`,
       });
 
-      const updated = await getInvestigationDetail(req.dbUser!.id, detail.id);
+      const updated = await getInvestigationDetail(sb, req.dbUser!.uid, detail.id);
       res.json({ investigation: updated });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Cross-modal correlation failed.' });
@@ -268,12 +322,14 @@ async function startServer() {
     async (req: AuthRequest, res) => {
       try {
         const dbUser = req.dbUser!;
+        const sb = req.supabaseClient!;
         const filesMap = (req.files as Record<string, Express.Multer.File[]>) ?? {};
         const realUpload = filesMap.realImage?.[0];
         const suspiciousUpload = filesMap.suspiciousImage?.[0];
         const realEvidenceId = Number(req.body?.realEvidenceId || 0);
         const suspiciousEvidenceId = Number(req.body?.suspiciousEvidenceId || 0);
         const notes = String(req.body?.notes || '').trim();
+        const comparisonId = `cmp-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
 
         const resolveImageSource = async (
           uploaded: Express.Multer.File | undefined,
@@ -285,33 +341,51 @@ async function startServer() {
             if (ALLOWED_EXTENSIONS[ext] !== 'image') {
               throw new Error(`${roleLabel} must be an image (JPG, PNG, or WEBP).`);
             }
-            const hash = crypto.createHash('sha256').update(uploaded.buffer).digest('hex');
-            const safeFilename = `${hash.slice(0, 16)}-${crypto.randomUUID().slice(0, 8)}${ext}`;
-            await fs.promises.writeFile(path.join(EVIDENCE_DIR, safeFilename), uploaded.buffer);
+            const storageKey = buildUserStoragePath({
+              userId: dbUser.uid,
+              featureName: 'comparisons',
+              itemId: comparisonId,
+              extension: ext,
+            });
+            const savedPath = await uploadToAppFiles(sb, storageKey, uploaded.buffer, uploaded.mimetype);
+            const signedPreviewUrl = await createSignedFileUrl(sb, savedPath);
             return {
               buffer: uploaded.buffer,
               filename: uploaded.originalname,
               mimeType: uploaded.mimetype,
-              previewUrl: `/uploads/evidence/${safeFilename}`,
+              previewUrl: signedPreviewUrl,
             };
           }
 
           if (Number.isFinite(evidenceId) && evidenceId > 0) {
-            const item = await getUserEvidenceItemById(dbUser.id, evidenceId);
+            const item = await getUserEvidenceItemById(sb, dbUser.uid, evidenceId);
             if (!item || item.modality !== 'image') {
               throw new Error(`Selected ${roleLabel} could not be found in your saved checks.`);
             }
-            const safeRel = item.storagePath.replace(/^\/+/, '');
+            const rawStoragePath: string = item.storagePath;
+            if (isStorageObjectPath(rawStoragePath)) {
+              const [buffer, signedPreviewUrl] = await Promise.all([
+                downloadFromAppFiles(sb, rawStoragePath),
+                createSignedFileUrl(sb, rawStoragePath),
+              ]);
+              return {
+                buffer,
+                filename: item.filename,
+                mimeType: item.mimeType,
+                previewUrl: signedPreviewUrl,
+              };
+            }
+            const safeRel = rawStoragePath.replace(/^\/+/, '');
             const diskPath = path.resolve(__dirname, safeRel);
-            if (!diskPath.startsWith(UPLOADS_ROOT) || !fs.existsSync(diskPath)) {
-              throw new Error(`Stored file for ${item.filename} is no longer available on disk.`);
+            if (!diskPath.startsWith(UPLOADS_ROOT + path.sep) || !fs.existsSync(diskPath)) {
+              throw new Error(`Stored file for ${item.filename} is no longer available.`);
             }
             const buffer = await fs.promises.readFile(diskPath);
             return {
               buffer,
               filename: item.filename,
               mimeType: item.mimeType,
-              previewUrl: item.storagePath,
+              previewUrl: rawStoragePath,
             };
           }
 
@@ -323,8 +397,7 @@ async function startServer() {
           resolveImageSource(suspiciousUpload, suspiciousEvidenceId, 'Suspicious photo'),
         ]);
 
-        const comparisonId = `cmp-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
-        const comparison = await compareRealVsSuspiciousImages({
+        const { diffHeatmapBuffer, ...comparison } = await compareRealVsSuspiciousImages({
           realBuffer: realSource.buffer,
           realFilename: realSource.filename,
           realMimeType: realSource.mimeType,
@@ -333,13 +406,24 @@ async function startServer() {
           suspiciousFilename: suspSource.filename,
           suspiciousMimeType: suspSource.mimeType,
           suspiciousPreviewUrl: suspSource.previewUrl,
-          elaDir: ELA_DIR,
           comparisonId,
           notes: notes || undefined,
         });
 
-        void logUserActivity({
-          userId: dbUser.id,
+        if (diffHeatmapBuffer) {
+          const diffKey = buildUserStoragePath({
+            userId: dbUser.uid,
+            featureName: 'comparisons',
+            itemId: comparisonId,
+            extension: 'png',
+            suffix: 'diff',
+          });
+          const savedDiffPath = await uploadToAppFiles(sb, diffKey, diffHeatmapBuffer, 'image/png');
+          comparison.diffHeatmapUrl = await createSignedFileUrl(sb, savedDiffPath);
+        }
+
+        void logUserActivity(sb, {
+          userId: dbUser.uid,
           actionType: 'image_comparison_completed',
           description: `Compared "${realSource.filename}" (Real) vs. "${suspSource.filename}" (Suspicious) — Verdict: ${comparison.verdict}.`,
         });
@@ -398,8 +482,9 @@ async function startServer() {
         }
 
         // Create initial investigation shell
-        const investigation = await createInvestigationRecord({
-          userId: dbUser.id,
+        const sb = req.supabaseClient!;
+        const investigation = await createInvestigationRecord(sb, {
+          userId: dbUser.uid,
           title,
           description,
           overallAssessment: 'Inconclusive',
@@ -409,11 +494,13 @@ async function startServer() {
           recommendations: [],
         });
 
-        // Record created ID so failures update the record rather than leaving it stuck
+        // Record created ID and uploaded Storage keys so failures clean up cleanly
         res.locals.createdInvestigationId = investigation.id;
+        const uploadedStoragePaths: string[] = [];
+        res.locals.uploadedStoragePaths = uploadedStoragePaths;
 
-        void logUserActivity({
-          userId: dbUser.id,
+        void logUserActivity(sb, {
+          userId: dbUser.uid,
           investigationId: investigation.id,
           actionType: 'investigation_created',
           description: `Opened investigation ${investigation.caseCode}: "${title}" with ${uploadedFiles.length + (pastedText ? 1 : 0)} evidence item(s).`,
@@ -430,15 +517,19 @@ async function startServer() {
           metadataJson: Record<string, unknown>;
         }> = [];
 
-        // Process uploaded files (and optional pasted text) concurrently while preserving deterministic order
+        // Process uploaded files (and optional pasted text) concurrently while storing in Supabase Storage
         const filePromises = uploadedFiles.map(async (file, idx) => {
           const ext = path.extname(file.originalname).toLowerCase();
           const modality = ALLOWED_EXTENSIONS[ext];
           const sha256Hash = crypto.createHash('sha256').update(file.buffer).digest('hex');
-          const safeFilename = `${sha256Hash.slice(0, 16)}-${crypto.randomUUID().slice(0, 8)}${ext}`;
-          const diskPath = path.join(EVIDENCE_DIR, safeFilename);
-          await fs.promises.writeFile(diskPath, file.buffer);
-          const storagePath = `/uploads/evidence/${safeFilename}`;
+          const storageKey = buildUserStoragePath({
+            userId: dbUser.uid,
+            featureName: 'investigations',
+            itemId: investigation.id,
+            extension: ext,
+          });
+          const storagePath = await uploadToAppFiles(sb, storageKey, file.buffer, file.mimetype);
+          uploadedStoragePaths.push(storagePath);
 
           const clientMeta =
             clientMetadataList.find((m) => m.filename === file.originalname) ??
@@ -451,10 +542,22 @@ async function startServer() {
               filename: file.originalname,
               mimeType: file.mimetype,
               sha256Hash,
-              elaDir: ELA_DIR,
               caseDescription: description,
             });
-            return insertEvidenceItemWithFindings({
+            let elaPath: string | null = null;
+            if (imgRes.elaBuffer) {
+              const elaKey = buildUserStoragePath({
+                userId: dbUser.uid,
+                featureName: 'investigations',
+                itemId: investigation.id,
+                extension: 'png',
+                suffix: 'ela',
+              });
+              elaPath = await uploadToAppFiles(sb, elaKey, imgRes.elaBuffer, 'image/png');
+              uploadedStoragePaths.push(elaPath);
+            }
+            return insertEvidenceItemWithFindings(sb, {
+              userId: dbUser.uid,
               investigationId: investigation.id,
               modality: 'image',
               filename: file.originalname,
@@ -462,7 +565,7 @@ async function startServer() {
               fileSize: file.size,
               sha256Hash,
               storagePath,
-              elaPath: imgRes.elaUrl,
+              elaPath,
               metadataJson: imgRes.metadata,
               extractedText: null,
               classification: imgRes.classification,
@@ -482,7 +585,8 @@ async function startServer() {
               keyframes: clientMeta.keyframes,
               caseDescription: description,
             });
-            return insertEvidenceItemWithFindings({
+            return insertEvidenceItemWithFindings(sb, {
+              userId: dbUser.uid,
               investigationId: investigation.id,
               modality: 'video',
               filename: file.originalname,
@@ -507,7 +611,8 @@ async function startServer() {
               acousticFeatures: clientMeta.acousticFeatures,
               caseDescription: description,
             });
-            return insertEvidenceItemWithFindings({
+            return insertEvidenceItemWithFindings(sb, {
+              userId: dbUser.uid,
               investigationId: investigation.id,
               modality: 'audio',
               filename: file.originalname,
@@ -530,7 +635,8 @@ async function startServer() {
             mimeType: file.mimetype,
             caseDescription: description,
           });
-          return insertEvidenceItemWithFindings({
+          return insertEvidenceItemWithFindings(sb, {
+            userId: dbUser.uid,
             investigationId: investigation.id,
             modality: 'text',
             filename: file.originalname,
@@ -552,22 +658,29 @@ async function startServer() {
           ? (async () => {
               const textBuffer = Buffer.from(pastedText, 'utf8');
               const sha256Hash = crypto.createHash('sha256').update(textBuffer).digest('hex');
-              const safeFilename = `${sha256Hash.slice(0, 16)}-${crypto.randomUUID().slice(0, 8)}.txt`;
-              await fs.promises.writeFile(path.join(EVIDENCE_DIR, safeFilename), textBuffer);
+              const textKey = buildUserStoragePath({
+                userId: dbUser.uid,
+                featureName: 'investigations',
+                itemId: investigation.id,
+                extension: 'txt',
+              });
+              const storagePath = await uploadToAppFiles(sb, textKey, textBuffer, 'text/plain');
+              uploadedStoragePaths.push(storagePath);
               const txtRes = await analyzeTextEvidence({
                 buffer: textBuffer,
                 filename: pastedTextTitle,
                 mimeType: 'text/plain',
                 caseDescription: description,
               });
-              return insertEvidenceItemWithFindings({
+              return insertEvidenceItemWithFindings(sb, {
+                userId: dbUser.uid,
                 investigationId: investigation.id,
                 modality: 'text',
                 filename: pastedTextTitle,
                 mimeType: 'text/plain',
                 fileSize: textBuffer.length,
                 sha256Hash,
-                storagePath: `/uploads/evidence/${safeFilename}`,
+                storagePath,
                 elaPath: null,
                 metadataJson: { ...txtRes.metadata, source: 'direct_text_input' },
                 extractedText: txtRes.extractedText,
@@ -596,8 +709,8 @@ async function startServer() {
           items: storedEvidenceInputs,
         });
 
-        await replaceCrossModalCorrelations(investigation.id, synthesis.correlations);
-        await updateInvestigationSynthesis(investigation.id, {
+        await replaceCrossModalCorrelations(sb, dbUser.uid, investigation.id, synthesis.correlations);
+        await updateInvestigationSynthesis(sb, dbUser.uid, investigation.id, {
           overallAssessment: synthesis.overallAssessment,
           overallConfidence: synthesis.overallConfidence,
           summary: synthesis.summary,
@@ -605,20 +718,24 @@ async function startServer() {
           recommendations: synthesis.recommendations,
         });
 
-        void logUserActivity({
-          userId: dbUser.id,
+        void logUserActivity(sb, {
+          userId: dbUser.uid,
           investigationId: investigation.id,
           actionType: 'analysis_completed',
           description: `Completed forensic pipeline for ${investigation.caseCode} — Assessment: ${synthesis.overallAssessment}.`,
         });
 
-        const fullInvestigation = await getInvestigationDetail(dbUser.id, investigation.id);
+        const fullInvestigation = await getInvestigationDetail(sb, dbUser.uid, investigation.id);
         res.status(201).json({ investigation: fullInvestigation });
       } catch (error: any) {
         console.error('Error in /api/investigations/analyze:', error);
         const failedId = res.locals.createdInvestigationId as number | undefined;
-        if (failedId) {
-          await updateInvestigationSynthesis(failedId, {
+        const partialPaths = (res.locals.uploadedStoragePaths as string[] | undefined) ?? [];
+        if (partialPaths.length > 0 && req.supabaseClient && req.dbUser) {
+          await removeFromAppFiles(req.supabaseClient, req.dbUser.uid, partialPaths).catch(() => {});
+        }
+        if (failedId && req.supabaseClient && req.dbUser) {
+          await updateInvestigationSynthesis(req.supabaseClient, req.dbUser.uid, failedId, {
             overallAssessment: 'Analysis Unavailable',
             overallConfidence: 0,
             summary: `Analysis stopped before completion: ${error?.message || 'Unexpected server error.'}`,
@@ -637,6 +754,46 @@ async function startServer() {
     if (!res.headersSent) {
       res.status(err?.status || 500).json({ error: err?.message || 'Unexpected API error.' });
     }
+  });
+
+  // Lightweight OAuth callback relay for Supabase Google OAuth popups
+  app.get(['/auth/callback', '/auth/callback/'], (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Completing Sign In</title>
+  </head>
+  <body style="font-family: system-ui, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #0B1120; color: #F8FAFC;">
+    <p style="font-size: 14px;">Completing Google sign-in…</p>
+    <script>
+      (function () {
+        var payload = {
+          type: 'SUPABASE_OAUTH_CALLBACK',
+          search: window.location.search || '',
+          hash: window.location.hash || ''
+        };
+        try {
+          if (typeof BroadcastChannel !== 'undefined') {
+            var ch = new BroadcastChannel('truthlens_supabase_oauth');
+            ch.postMessage(payload);
+            ch.close();
+          }
+        } catch (e) {}
+        if (window.opener && !window.opener.closed) {
+          try {
+            window.opener.postMessage(payload, window.location.origin);
+          } catch (e) {}
+          window.close();
+        } else {
+          window.location.replace('/' + (window.location.search || '') + (window.location.hash || ''));
+        }
+      })();
+    </script>
+  </body>
+</html>`);
   });
 
   // Vite middleware in dev / static dist in production

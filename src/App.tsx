@@ -119,6 +119,15 @@ function TruthLensRoot() {
     if (loading) return;
     if (!user && (showWorkspace || PRIVATE_PATHS.has(pathname))) {
       redirectToLogin();
+      return;
+    }
+    const hasOAuthParams =
+      window.location.search.includes('code=') ||
+      window.location.hash.includes('access_token=');
+    if (user && hasOAuthParams) {
+      window.history.replaceState(null, '', '/');
+      setPathname('/');
+      setShowWorkspace(true);
     }
   }, [loading, user, showWorkspace, pathname, redirectToLogin]);
 

@@ -2,7 +2,7 @@ import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2, X } from 'lucide-react
 import { AnimatePresence, motion } from 'motion/react';
 import React, { useEffect, useState } from 'react';
 import { formatSupabaseAuthError, useAuth } from '../context/AuthContext';
-import { supabase } from '../supabaseClient.js';
+import { signInWithGoogle, supabase } from '../supabaseClient.js';
 
 export type AuthModalMode = 'signin' | 'signup';
 
@@ -11,6 +11,29 @@ interface AuthModalProps {
   initialMode: AuthModalMode;
   onClose: () => void;
   onAuthenticated: () => void;
+}
+
+function GoogleIcon() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.3 0 6.08-1.09 8.11-2.96l-3.88-3.05c-1.08.72-2.46 1.15-4.23 1.15-3.25 0-6-2.19-6.98-5.14H1.01v3.14C3.03 21.15 7.21 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.02 14c-.25-.72-.39-1.49-.39-2.29s.14-1.57.39-2.29V6.28H1.01A11.98 11.98 0 0 0 0 11.71c0 1.93.46 3.75 1.01 5.43L5.02 14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.79 0 3.4.62 4.67 1.83l3.5-3.5C18.07 1.19 15.3 0 12 0 7.21 0 3.03 2.85 1.01 6.28l4.01 3.14C6 6.94 8.75 4.75 12 4.75Z"
+      />
+    </svg>
+  );
 }
 
 export function AuthModal({
@@ -25,8 +48,11 @@ export function AuthModal({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  const busy = submitting || googleLoading;
 
   useEffect(() => {
     if (isOpen) {
@@ -39,18 +65,46 @@ export function AuthModal({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) {
+      if (e.key === 'Escape' && !busy) {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, submitting, onClose]);
+  }, [isOpen, busy, onClose]);
 
   const switchMode = (next: AuthModalMode) => {
     setMode(next);
     setErrorMsg(null);
     setInfoMsg(null);
+  };
+
+  const handleGoogleSignIn = async () => {
+    setGoogleLoading(true);
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    try {
+      const result = await signInWithGoogle();
+      if (result.redirected) {
+        return;
+      }
+      if (result.error) {
+        setErrorMsg(formatSupabaseAuthError(result.error));
+        return;
+      }
+      if (!result.session) {
+        setErrorMsg('Google sign-in did not establish a session. Please try again.');
+        return;
+      }
+
+      await applySession(result.session);
+      onAuthenticated();
+    } catch (err: unknown) {
+      setErrorMsg(formatSupabaseAuthError(err));
+    } finally {
+      setGoogleLoading(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -126,7 +180,7 @@ export function AuthModal({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={() => {
-              if (!submitting) onClose();
+              if (!busy) onClose();
             }}
             className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs dark:bg-black/75"
           />
@@ -155,7 +209,7 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={onClose}
-                disabled={submitting}
+                disabled={busy}
                 aria-label="Close"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors"
               >
@@ -167,6 +221,7 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={() => switchMode('signin')}
+                disabled={busy}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   mode === 'signin'
                     ? 'bg-blue-700 text-white dark:bg-sky-500 dark:text-slate-950'
@@ -178,6 +233,7 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={() => switchMode('signup')}
+                disabled={busy}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   mode === 'signup'
                     ? 'bg-blue-700 text-white dark:bg-sky-500 dark:text-slate-950'
@@ -188,7 +244,31 @@ export function AuthModal({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={() => void handleGoogleSignIn()}
+                disabled={busy}
+                className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:hover:bg-slate-800/80 transition-colors disabled:opacity-60 whitespace-nowrap"
+              >
+                {googleLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <GoogleIcon />
+                )}
+                <span>{googleLoading ? 'Connecting with Google...' : 'Continue with Google'}</span>
+              </button>
+            </div>
+
+            <div className="my-4 flex items-center gap-3">
+              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+              <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                or with email
+              </span>
+              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label
                   htmlFor="auth-email"
@@ -246,7 +326,7 @@ export function AuthModal({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={busy}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors disabled:opacity-60 whitespace-nowrap"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}

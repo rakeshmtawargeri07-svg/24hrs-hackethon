@@ -1,7 +1,5 @@
 import { ThinkingLevel, Type } from '@google/genai';
 import exifr from 'exifr';
-import fs from 'fs';
-import path from 'path';
 import sharp from 'sharp';
 import {
   GEMINI_FAST_MODEL,
@@ -269,10 +267,10 @@ export async function compareRealVsSuspiciousImages(params: {
   suspiciousFilename: string;
   suspiciousMimeType: string;
   suspiciousPreviewUrl: string;
-  elaDir: string;
-  comparisonId: string;
+  elaDir?: string;
+  comparisonId?: string;
   notes?: string;
-}): Promise<ImageComparisonResult> {
+}): Promise<ImageComparisonResult & { diffHeatmapBuffer: Buffer | null }> {
   const {
     realBuffer,
     realFilename,
@@ -282,8 +280,6 @@ export async function compareRealVsSuspiciousImages(params: {
     suspiciousFilename,
     suspiciousMimeType,
     suspiciousPreviewUrl,
-    elaDir,
-    comparisonId,
     notes,
   } = params;
 
@@ -335,13 +331,12 @@ export async function compareRealVsSuspiciousImages(params: {
   const pixelSimilarityPct = Math.max(0, Math.min(100, Math.round(((corr + 1) / 2) * 100)));
   const meanPixelDiffPct = Number(((sumAbs / Math.max(1, len) / 255) * 100).toFixed(1));
 
-  await fs.promises.mkdir(elaDir, { recursive: true });
-  const diffFilename = `${comparisonId}-diff.png`;
-  const diffPath = path.join(elaDir, diffFilename);
-  await sharp(diffBuf, { raw: { width: 384, height: 384, channels: 3 } })
+  const diffHeatmapBuffer = await sharp(diffBuf, {
+    raw: { width: 384, height: 384, channels: 3 },
+  })
     .png({ compressionLevel: 1 })
-    .toFile(diffPath);
-  const diffHeatmapUrl = `/uploads/ela/${diffFilename}`;
+    .toBuffer();
+  const diffHeatmapUrl: string | null = null;
 
   const noiseDelta =
     realData.signals.laplacianMean !== null && suspData.signals.laplacianMean !== null
@@ -376,6 +371,7 @@ export async function compareRealVsSuspiciousImages(params: {
       noiseDelta,
       fftDelta,
       diffHeatmapUrl,
+      diffHeatmapBuffer,
       realImage: realData.signals,
       suspiciousImage: suspData.signals,
       differences: [],
@@ -578,6 +574,7 @@ Task:
       noiseDelta,
       fftDelta,
       diffHeatmapUrl,
+      diffHeatmapBuffer,
       realImage: realData.signals,
       suspiciousImage: suspData.signals,
       differences,
@@ -600,6 +597,7 @@ Task:
       noiseDelta,
       fftDelta,
       diffHeatmapUrl,
+      diffHeatmapBuffer,
       realImage: realData.signals,
       suspiciousImage: suspData.signals,
       differences: [],

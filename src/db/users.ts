@@ -1,105 +1,138 @@
-import { eq } from 'drizzle-orm';
-import { db, isDatabaseConfigured } from './index.ts';
-import { getMemoryDb } from './memoryStore.ts';
-import { users } from './schema.ts';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { formatSupabaseDbError } from '../lib/supabaseServer.ts';
+import type { UserProfile } from '../types/forensics.ts';
+
+interface ProfileRow {
+  user_id: string;
+  email: string;
+  display_name: string | null;
+  photo_url: string | null;
+  default_confidence_threshold: number;
+  include_limitations_in_exports: boolean;
+  analyst_organization: string;
+  created_at: string;
+}
+
+function mapProfileRow(row: ProfileRow): UserProfile {
+  return {
+    id: row.user_id,
+    uid: row.user_id,
+    email: row.email,
+    displayName: row.display_name,
+    photoUrl: row.photo_url,
+    defaultConfidenceThreshold: row.default_confidence_threshold,
+    includeLimitationsInExports: row.include_limitations_in_exports,
+    analystOrganization: row.analyst_organization,
+    createdAt: row.created_at,
+  };
+}
 
 export async function getOrCreateUser(
+  supabase: SupabaseClient,
   uid: string,
   email: string,
   displayName?: string | null,
   photoUrl?: string | null
-) {
-  if (!isDatabaseConfigured) {
-    const mem = getMemoryDb();
-    const existing = mem.users.find((u) => u.uid === uid);
-    if (existing) {
-      existing.email = email;
-      if (displayName !== undefined) existing.displayName = displayName ?? null;
-      if (photoUrl !== undefined) existing.photoUrl = photoUrl ?? null;
-      return existing;
+): Promise<UserProfile> {
+  const { data: existing, error: fetchError } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('user_id', uid)
+    .maybeSingle();
+
+  if (fetchError) {
+    console.error('Supabase error in getOrCreateUser (select):', fetchError);
+    throw formatSupabaseDbError(fetchError, 'Failed to load user profile.');
+  }
+
+  if (existing) {
+    const row = existing as ProfileRow;
+    const updates: Record<string, unknown> = { email };
+    if (displayName && !row.display_name) {
+      updates.display_name = displayName;
     }
-    const created = {
-      id: mem.nextUserId++,
-      uid,
+    if (photoUrl !== undefined && photoUrl !== row.photo_url) {
+      updates.photo_url = photoUrl;
+    }
+
+    if (
+      updates.email !== row.email ||
+      'display_name' in updates ||
+      'photo_url' in updates
+    ) {
+      const { data: updated, error: updateError } = await supabase
+        .from('profiles')
+        .update(updates)
+        .eq('user_id', uid)
+        .select('*')
+        .single();
+
+      if (updateError) {
+        console.error('Supabase error in getOrCreateUser (update):', updateError);
+        throw formatSupabaseDbError(updateError, 'Failed to synchronize user account.');
+      }
+      return mapProfileRow(updated as ProfileRow);
+    }
+
+    return mapProfileRow(row);
+  }
+
+  const { data: created, error: insertError } = await supabase
+    .from('profiles')
+    .insert({
+      user_id: uid,
       email,
-      displayName: displayName ?? null,
-      photoUrl: photoUrl ?? null,
-      defaultConfidenceThreshold: 65,
-      includeLimitationsInExports: true,
-      analystOrganization: 'Independent Forensic Unit',
-      createdAt: new Date(),
-    };
-    mem.users.push(created);
-    return created;
+      display_name: displayName ?? null,
+      photo_url: photoUrl ?? null,
+    })
+    .select('*')
+    .single();
+
+  if (insertError) {
+    console.error('Supabase error in getOrCreateUser (insert):', insertError);
+    throw formatSupabaseDbError(insertError, 'Failed to create user profile.');
   }
 
-  try {
-    const result = await db
-      .insert(users)
-      .values({
-        uid,
-        email,
-        displayName: displayName ?? null,
-        photoUrl: photoUrl ?? null,
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: {
-          email,
-          ...(displayName !== undefined ? { displayName } : {}),
-          ...(photoUrl !== undefined ? { photoUrl } : {}),
-        },
-      })
-      .returning();
-
-    return result[0];
-  } catch (error) {
-    console.error('Database error in getOrCreateUser:', error);
-    throw new Error('Failed to synchronize user account.', { cause: error });
-  }
-}
-
-export async function getUserByUid(uid: string) {
-  if (!isDatabaseConfigured) {
-    const mem = getMemoryDb();
-    return mem.users.find((u) => u.uid === uid) ?? null;
-  }
-
-  try {
-    const result = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
-    return result[0] ?? null;
-  } catch (error) {
-    console.error('Database error in getUserByUid:', error);
-    throw new Error('Failed to load user profile.', { cause: error });
-  }
+  return mapProfileRow(created as ProfileRow);
 }
 
 export async function updateUserSettings(
-  userId: number,
+  supabase: SupabaseClient,
+  uid: string,
   updates: {
     displayName?: string;
     analystOrganization?: string;
     defaultConfidenceThreshold?: number;
     includeLimitationsInExports?: boolean;
   }
-) {
-  if (!isDatabaseConfigured) {
-    const mem = getMemoryDb();
-    const user = mem.users.find((u) => u.id === userId);
-    if (!user) return undefined;
-    Object.assign(user, updates);
-    return user;
+): Promise<UserProfile | undefined> {
+  const payload: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (updates.displayName !== undefined) {
+    payload.display_name = updates.displayName;
+  }
+  if (updates.analystOrganization !== undefined) {
+    payload.analyst_organization = updates.analystOrganization;
+  }
+  if (updates.defaultConfidenceThreshold !== undefined) {
+    payload.default_confidence_threshold = updates.defaultConfidenceThreshold;
+  }
+  if (updates.includeLimitationsInExports !== undefined) {
+    payload.include_limitations_in_exports = updates.includeLimitationsInExports;
   }
 
-  try {
-    const result = await db
-      .update(users)
-      .set(updates)
-      .where(eq(users.id, userId))
-      .returning();
-    return result[0];
-  } catch (error) {
-    console.error('Database error in updateUserSettings:', error);
-    throw new Error('Failed to update user settings.', { cause: error });
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(payload)
+    .eq('user_id', uid)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    console.error('Supabase error in updateUserSettings:', error);
+    throw formatSupabaseDbError(error, 'Failed to update user settings.');
   }
+
+  return data ? mapProfileRow(data as ProfileRow) : undefined;
 }

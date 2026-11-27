@@ -1,7 +1,5 @@
 import { ThinkingLevel, Type } from '@google/genai';
 import exifr from 'exifr';
-import fs from 'fs';
-import path from 'path';
 import sharp from 'sharp';
 import { ForensicClassification, FindingRegion } from '../../db/schema.ts';
 import {
@@ -42,6 +40,7 @@ export interface ImageForensicResult {
   confidence: number;
   technicalSummary: string;
   elaUrl: string | null;
+  elaBuffer: Buffer | null;
   metadata: Record<string, unknown>;
   findings: AnalyzedFinding[];
 }
@@ -171,6 +170,7 @@ function computeLaplacianNoiseMetrics(
 function buildFallbackSignalResult(params: {
   reason: string;
   elaUrl: string | null;
+  elaBuffer: Buffer | null;
   combinedMetadata: Record<string, unknown>;
   fftMetrics: ImageSpectralMetrics | null;
   noiseMetrics: ImageNoiseMetrics | null;
@@ -181,6 +181,7 @@ function buildFallbackSignalResult(params: {
   const {
     reason,
     elaUrl,
+    elaBuffer,
     combinedMetadata,
     fftMetrics,
     noiseMetrics,
@@ -202,6 +203,7 @@ function buildFallbackSignalResult(params: {
       confidence: 80,
       technicalSummary: `Embedded AI generator metadata found (${provenance.aiGeneratorSignatures.join(', ')}). ${fftNote} Visual AI inspection did not complete (${reason}).`.trim(),
       elaUrl,
+      elaBuffer,
       metadata: {
         ...combinedMetadata,
         detectionLabel: 'AI-GENERATED',
@@ -239,6 +241,7 @@ function buildFallbackSignalResult(params: {
     confidence: 0,
     technicalSummary: summary,
     elaUrl,
+    elaBuffer,
     metadata: {
       ...combinedMetadata,
       detectionLabel: 'INCONCLUSIVE',
@@ -267,14 +270,15 @@ export async function analyzeImageEvidence(params: {
   filename: string;
   mimeType: string;
   sha256Hash: string;
-  elaDir: string;
+  elaDir?: string;
   caseDescription?: string;
 }): Promise<ImageForensicResult> {
-  const { buffer, filename, mimeType, sha256Hash, elaDir, caseDescription } = params;
+  const { buffer, filename, mimeType, caseDescription } = params;
   const contentFindings: AnalyzedFinding[] = [];
   const provenanceFindings: AnalyzedFinding[] = [];
 
-  let elaUrl: string | null = null;
+  const elaUrl: string | null = null;
+  let elaBuffer: Buffer | null = null;
   let width = 0;
   let height = 0;
   let format = mimeType;
@@ -363,13 +367,9 @@ export async function analyzeImageEvidence(params: {
     elaMeanDelta = Number((sumDelta / Math.max(1, len)).toFixed(2));
     elaMaxDelta = maxDelta;
 
-    fs.mkdirSync(elaDir, { recursive: true });
-    const elaFilename = `${sha256Hash.slice(0, 16)}-ela.png`;
-    const elaDiskPath = path.join(elaDir, elaFilename);
-
-    await sharp(diffBuf, scaledRawInput).png({ compressionLevel: 1 }).toFile(elaDiskPath);
-
-    elaUrl = `/uploads/ela/${elaFilename}`;
+    elaBuffer = await sharp(diffBuf, scaledRawInput)
+      .png({ compressionLevel: 1 })
+      .toBuffer();
 
     const isJpeg = String(format).toLowerCase().includes('jpeg') || String(format).toLowerCase().includes('jpg');
     const fftGridThreshold = isJpeg ? 22 : 14;
@@ -484,6 +484,7 @@ export async function analyzeImageEvidence(params: {
     return buildFallbackSignalResult({
       reason: 'GEMINI_API_KEY is not configured.',
       elaUrl,
+      elaBuffer,
       combinedMetadata,
       fftMetrics,
       noiseMetrics,
@@ -665,6 +666,7 @@ Rules:
         parsed.technicalSummary || 'Visual, pixel noise, and 2D-FFT spectral checks completed.'
       ),
       elaUrl,
+      elaBuffer,
       metadata: {
         ...combinedMetadata,
         detectionLabel,
@@ -677,6 +679,7 @@ Rules:
     return buildFallbackSignalResult({
       reason: errMsg,
       elaUrl,
+      elaBuffer,
       combinedMetadata,
       fftMetrics,
       noiseMetrics,

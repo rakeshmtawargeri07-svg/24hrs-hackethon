@@ -1,140 +1,84 @@
+import type { Session, User as SupabaseUser } from '@supabase/supabase-js';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import {
-  getAdditionalUserInfo,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  User,
-} from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import {
-  auth,
-  db,
-  googleAuthProvider,
-  handleFirestoreError,
-  OperationType,
-} from '../lib/firebase';
 import { apiFetch } from '../lib/api';
+import { supabase } from '../supabaseClient.js';
 import { UserProfile } from '../types/forensics';
 
-const UID_REGEX = /^[a-zA-Z0-9_\-]+$/;
-const inFlightFirestoreSync = new Map<string, Promise<void>>();
+export interface AuthUser {
+  uid: string;
+  email: string | null;
+  displayName: string | null;
+  photoURL: string | null;
+  getIdToken: () => Promise<string>;
+}
+
 const inFlightProfileSync = new Map<string, Promise<UserProfile>>();
 
-function formatAuthError(err: any): string {
-  const code = String(err?.code || '');
-  if (code === 'auth/popup-closed-by-user') {
-    return 'Google sign-in popup was closed before completing.';
-  }
-  if (code === 'auth/cancelled-popup-request') {
-    return 'Sign-in request was superseded by another popup.';
-  }
-  if (code === 'auth/popup-blocked') {
-    return 'Popup was blocked by your browser. Please allow popups for this site and try again.';
-  }
-  if (code === 'auth/unauthorized-domain') {
-    return 'This preview domain is not authorized in Firebase Authentication.';
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return 'Google Sign-In is not enabled for this Firebase project.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'Network error while contacting Firebase Authentication. Please check your connection and try again.';
-  }
-  if (code === 'auth/user-disabled') {
-    return 'This account has been disabled in Firebase Authentication.';
-  }
-  if (code === 'auth/account-exists-with-different-credential') {
-    return 'An account already exists with this email using a different sign-in provider.';
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Too many sign-in attempts. Please wait a moment and try again.';
-  }
+function toAuthUser(supaUser: SupabaseUser, initialToken: string): AuthUser {
+  const meta = (supaUser.user_metadata ?? {}) as Record<string, unknown>;
+  const displayName =
+    typeof meta.full_name === 'string' && meta.full_name.trim()
+      ? meta.full_name.trim()
+      : typeof meta.name === 'string' && meta.name.trim()
+      ? meta.name.trim()
+      : supaUser.email
+      ? supaUser.email.split('@')[0]
+      : null;
+  const photoURL =
+    typeof meta.avatar_url === 'string' && meta.avatar_url.trim()
+      ? meta.avatar_url.trim()
+      : null;
 
-  const rawMsg = typeof err?.message === 'string' ? err.message : '';
-  if (rawMsg.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(rawMsg);
-      if (parsed?.error) {
-        return `Unable to synchronize your Firestore profile: ${parsed.error}`;
-      }
-    } catch {
-      // fall through
-    }
-  }
-  return rawMsg || 'Google sign-in failed. Please try again.';
+  return {
+    uid: supaUser.id,
+    email: supaUser.email ?? null,
+    displayName,
+    photoURL,
+    getIdToken: async () => {
+      const { data } = await supabase.auth.getSession();
+      return data.session?.access_token || initialToken;
+    },
+  };
 }
 
-async function performFirestoreUserProfileSync(firebaseUser: User): Promise<void> {
-  if (!firebaseUser.uid || !UID_REGEX.test(firebaseUser.uid) || firebaseUser.uid.length > 128) {
-    return;
+export function formatSupabaseAuthError(err: unknown): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof (err as { message?: unknown })?.message === 'string'
+      ? String((err as { message?: unknown }).message)
+      : '';
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('invalid login credentials')) {
+    return 'Incorrect email or password. Please try again.';
   }
-  const email = (firebaseUser.email || '').trim().slice(0, 320);
-  if (!email || !firebaseUser.emailVerified) {
-    return;
+  if (lower.includes('email not confirmed')) {
+    return 'Please confirm your email address using the link sent to your inbox before signing in.';
+  }
+  if (lower.includes('user already registered')) {
+    return 'An account with this email already exists. Try signing in instead.';
+  }
+  if (lower.includes('password should be at least')) {
+    return 'Password must be at least 6 characters long.';
+  }
+  if (lower.includes('unable to validate email address') || lower.includes('invalid email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (lower.includes('rate limit') || lower.includes('too many requests')) {
+    return 'Too many attempts. Please wait a moment and try again.';
   }
 
-  const displayName = (firebaseUser.displayName || '').trim().slice(0, 120);
-  const photoUrl = (firebaseUser.photoURL || '').trim().slice(0, 1024);
-  const userPath = `users/${firebaseUser.uid}`;
-  const userRef = doc(db, 'users', firebaseUser.uid);
-
-  let existingSnap;
-  try {
-    existingSnap = await getDoc(userRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, userPath);
-  }
-
-  if (!existingSnap.exists()) {
-    try {
-      await setDoc(userRef, {
-        uid: firebaseUser.uid,
-        email,
-        displayName,
-        photoUrl,
-        provider: 'google.com',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, userPath);
-    }
-  } else {
-    try {
-      await updateDoc(userRef, {
-        email,
-        displayName,
-        photoUrl,
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, userPath);
-    }
-  }
-}
-
-function syncFirestoreUserProfile(firebaseUser: User): Promise<void> {
-  const existingPromise = inFlightFirestoreSync.get(firebaseUser.uid);
-  if (existingPromise) {
-    return existingPromise;
-  }
-  const syncPromise = performFirestoreUserProfileSync(firebaseUser).finally(() => {
-    inFlightFirestoreSync.delete(firebaseUser.uid);
-  });
-  inFlightFirestoreSync.set(firebaseUser.uid, syncPromise);
-  return syncPromise;
+  return raw || 'Authentication failed. Please try again.';
 }
 
 interface AuthContextValue {
-  user: User | null;
+  user: AuthUser | null;
   dbUser: UserProfile | null;
   loading: boolean;
-  isNewUser: boolean;
   authError: string | null;
   clearAuthError: () => void;
-  signInWithGoogle: () => Promise<boolean>;
-  signUpWithGoogle: () => Promise<boolean>;
+  applySession: (session: Session | null) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -142,76 +86,84 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(null);
   const [dbUser, setDbUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [isNewUser, setIsNewUser] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const syncProfile = useCallback(async (firebaseUser: User | null, throwOnError = false) => {
-    if (!firebaseUser) {
+  const syncProfile = useCallback(async (authUser: AuthUser | null, throwOnError = false) => {
+    if (!authUser) {
       setDbUser(null);
       return;
     }
     try {
-      let profilePromise = inFlightProfileSync.get(firebaseUser.uid);
+      let profilePromise = inFlightProfileSync.get(authUser.uid);
       if (!profilePromise) {
         profilePromise = (async () => {
-          await firebaseUser.getIdToken();
-          await syncFirestoreUserProfile(firebaseUser);
-          const res = await apiFetch<{ user: UserProfile }>(firebaseUser, '/api/me');
+          const res = await apiFetch<{ user: UserProfile }>(authUser, '/api/me');
           return res.user;
         })().finally(() => {
-          inFlightProfileSync.delete(firebaseUser.uid);
+          inFlightProfileSync.delete(authUser.uid);
         });
-        inFlightProfileSync.set(firebaseUser.uid, profilePromise);
+        inFlightProfileSync.set(authUser.uid, profilePromise);
       }
       const syncedUser = await profilePromise;
       setDbUser(syncedUser);
       setAuthError(null);
-    } catch (err: any) {
-      setAuthError(formatAuthError(err));
+    } catch (err: unknown) {
+      setAuthError(formatSupabaseAuthError(err));
       if (throwOnError) {
         throw err;
       }
     }
   }, []);
 
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
-      if (firebaseUser) {
-        await syncProfile(firebaseUser, false);
+  const applySession = useCallback(
+    async (session: Session | null) => {
+      if (session?.user && session.access_token) {
+        const mapped = toAuthUser(session.user, session.access_token);
+        setUser(mapped);
+        await syncProfile(mapped, false);
       } else {
+        setUser(null);
         setDbUser(null);
-        setIsNewUser(false);
       }
-      setLoading(false);
-    });
-    return () => unsub();
-  }, [syncProfile]);
+    },
+    [syncProfile]
+  );
 
-  const authenticateWithGoogle = useCallback(async (): Promise<boolean> => {
-    setAuthError(null);
-    try {
-      const cred = await signInWithPopup(auth, googleAuthProvider);
-      const additional = getAdditionalUserInfo(cred);
-      const newlyCreated = Boolean(additional?.isNewUser);
-      setIsNewUser(newlyCreated);
-      setUser(cred.user);
-      await syncProfile(cred.user, true);
-      return newlyCreated;
-    } catch (err: any) {
-      setAuthError(formatAuthError(err));
-      throw err;
-    }
-  }, [syncProfile]);
+  useEffect(() => {
+    let mounted = true;
+
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        if (!mounted) return;
+        await applySession(data.session ?? null);
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      void applySession(session).finally(() => {
+        if (mounted) setLoading(false);
+      });
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, [applySession]);
 
   const logout = useCallback(async () => {
-    await signOut(auth);
+    await supabase.auth.signOut();
     setUser(null);
     setDbUser(null);
-    setIsNewUser(false);
     setAuthError(null);
   }, []);
 
@@ -229,11 +181,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         dbUser,
         loading,
-        isNewUser,
         authError,
         clearAuthError,
-        signInWithGoogle: authenticateWithGoogle,
-        signUpWithGoogle: authenticateWithGoogle,
+        applySession,
         logout,
         refreshProfile,
       }}

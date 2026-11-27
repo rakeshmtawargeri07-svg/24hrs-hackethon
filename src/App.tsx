@@ -1,13 +1,136 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { WorkspaceShell } from './components/WorkspaceShell';
+import { supabase } from './supabaseClient.js';
+
+const PRIVATE_PATHS = new Set([
+  '/dashboard',
+  '/workspace',
+  '/cases',
+  '/new',
+  '/compare',
+  '/settings',
+]);
+
+function ProtectedWorkspace({
+  onRedirectToLogin,
+  onBackToLanding,
+}: {
+  onRedirectToLogin: () => void;
+  onBackToLanding: () => void;
+}) {
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [hasValidSession, setHasValidSession] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    const verifySession = async () => {
+      const { data } = await supabase.auth.getSession();
+      if (!active) return;
+
+      if (!data.session) {
+        setHasValidSession(false);
+        setCheckingSession(false);
+        onRedirectToLogin();
+        return;
+      }
+
+      setHasValidSession(true);
+      setCheckingSession(false);
+    };
+
+    void verifySession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      if (!session) {
+        setHasValidSession(false);
+        onRedirectToLogin();
+      } else {
+        setHasValidSession(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [onRedirectToLogin]);
+
+  if (checkingSession) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-sm font-medium text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+        Verifying session...
+      </div>
+    );
+  }
+
+  if (!hasValidSession) {
+    return null;
+  }
+
+  return <WorkspaceShell onBackToLanding={onBackToLanding} />;
+}
 
 function TruthLensRoot() {
   const { user, loading } = useAuth();
-  const [showWorkspace, setShowWorkspace] = useState(false);
+  const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
+  const [showWorkspace, setShowWorkspace] = useState<boolean>(() =>
+    PRIVATE_PATHS.has(window.location.pathname)
+  );
+
+  const navigate = useCallback((path: string, replace = false) => {
+    if (window.location.pathname !== path) {
+      if (replace) {
+        window.history.replaceState(null, '', path);
+      } else {
+        window.history.pushState(null, '', path);
+      }
+    }
+    setPathname(path);
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const current = window.location.pathname || '/';
+      setPathname(current);
+      if (PRIVATE_PATHS.has(current)) {
+        setShowWorkspace(true);
+      } else if (current === '/login' || current === '/signup') {
+        setShowWorkspace(false);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const redirectToLogin = useCallback(() => {
+    setShowWorkspace(false);
+    navigate('/login', true);
+  }, [navigate]);
+
+  useEffect(() => {
+    if (loading) return;
+    if (!user && (showWorkspace || PRIVATE_PATHS.has(pathname))) {
+      redirectToLogin();
+    }
+  }, [loading, user, showWorkspace, pathname, redirectToLogin]);
+
+  const enterWorkspace = useCallback(async () => {
+    const { data } = await supabase.auth.getSession();
+    if (!data.session) {
+      redirectToLogin();
+      return;
+    }
+    navigate('/', true);
+    setShowWorkspace(true);
+  }, [navigate, redirectToLogin]);
 
   if (loading) {
     return (
@@ -17,11 +140,34 @@ function TruthLensRoot() {
     );
   }
 
-  if (user && showWorkspace) {
-    return <WorkspaceShell onBackToLanding={() => setShowWorkspace(false)} />;
+  if (showWorkspace || PRIVATE_PATHS.has(pathname)) {
+    return (
+      <ProtectedWorkspace
+        onRedirectToLogin={redirectToLogin}
+        onBackToLanding={() => {
+          setShowWorkspace(false);
+          navigate('/', true);
+        }}
+      />
+    );
   }
 
-  return <LandingPage onEnterWorkspace={() => setShowWorkspace(true)} />;
+  const initialAuthModal =
+    pathname === '/login' ? 'signin' : pathname === '/signup' ? 'signup' : null;
+
+  return (
+    <LandingPage
+      initialAuthModal={initialAuthModal}
+      onCloseAuthModal={() => {
+        if (pathname === '/login' || pathname === '/signup') {
+          navigate('/', true);
+        }
+      }}
+      onEnterWorkspace={() => {
+        void enterWorkspace();
+      }}
+    />
+  );
 }
 
 export default function App() {

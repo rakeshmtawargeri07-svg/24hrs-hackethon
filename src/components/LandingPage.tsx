@@ -14,10 +14,11 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { ThemeToggle } from '../context/ThemeContext';
 import { analyzeTextStylometry } from '../services/signal/stylometry';
+import { AuthModal, AuthModalMode } from './AuthModal';
 
 type ToolTab = 'precheck' | 'text' | 'compare';
 
@@ -56,12 +57,20 @@ interface PrecheckInfo {
 
 export function LandingPage({
   onEnterWorkspace,
+  initialAuthModal = null,
+  onCloseAuthModal,
 }: {
   onEnterWorkspace: () => void;
+  initialAuthModal?: AuthModalMode | null;
+  onCloseAuthModal?: () => void;
 }) {
-  const { user, dbUser, signInWithGoogle, signUpWithGoogle, logout, refreshProfile, authError, clearAuthError } = useAuth();
-  const [signingIn, setSigningIn] = useState<'signin' | 'signup' | null>(null);
+  const { user, dbUser, logout, refreshProfile, authError, clearAuthError } = useAuth();
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode | null>(initialAuthModal);
   const [activeTab, setActiveTab] = useState<ToolTab>('precheck');
+
+  useEffect(() => {
+    setAuthModalMode(initialAuthModal);
+  }, [initialAuthModal]);
 
   // Tool 1: Real Client-Side File Pre-Check (SHA-256, dimensions, audio decode, text read)
   const [dragActive, setDragActive] = useState(false);
@@ -221,28 +230,16 @@ export function LandingPage({
     }
   };
 
-  const handleGoogleAuth = async (mode: 'signin' | 'signup') => {
+  const handleAuthAction = async (mode: AuthModalMode) => {
     clearAuthError();
-    setSigningIn(mode);
-    try {
-      if (user) {
-        if (!dbUser) {
-          await refreshProfile();
-        }
-        onEnterWorkspace();
-        return;
-      }
-      if (mode === 'signup') {
-        await signUpWithGoogle();
-      } else {
-        await signInWithGoogle();
+    if (user) {
+      if (!dbUser) {
+        await refreshProfile().catch(() => {});
       }
       onEnterWorkspace();
-    } catch {
-      // authError handled in context
-    } finally {
-      setSigningIn(null);
+      return;
     }
+    setAuthModalMode(mode);
   };
 
   const renderHighlightedPhrases = () => {
@@ -292,17 +289,10 @@ export function LandingPage({
               <ThemeToggle />
               <button
                 type="button"
-                onClick={() => void handleGoogleAuth('signin')}
-                disabled={signingIn !== null}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
+                onClick={() => void handleAuthAction('signin')}
+                className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0"
               >
-                <span>
-                  {user
-                    ? 'Open Workspace'
-                    : signingIn !== null
-                    ? 'Connecting...'
-                    : 'Sign in with Google'}
-                </span>
+                <span>{user ? 'Open Workspace' : 'Sign in'}</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
@@ -365,17 +355,10 @@ export function LandingPage({
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <button
                   type="button"
-                  onClick={() => void handleGoogleAuth('signup')}
-                  disabled={signingIn !== null}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-6 py-3 text-sm font-semibold text-white shadow-xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 active:scale-[0.98] transition-all disabled:opacity-60 whitespace-nowrap shrink-0"
+                  onClick={() => void handleAuthAction('signup')}
+                  className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-6 py-3 text-sm font-semibold text-white shadow-xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
                 >
-                  <span>
-                    {user
-                      ? 'Open Workspace'
-                      : signingIn === 'signup'
-                      ? 'Creating Account...'
-                      : 'Sign up with Google'}
-                  </span>
+                  <span>{user ? 'Open Workspace' : 'Sign up'}</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
 
@@ -391,12 +374,11 @@ export function LandingPage({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => void handleGoogleAuth('signin')}
-                    disabled={signingIn !== null}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-3 text-sm font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-200 dark:hover:border-sky-500/60 dark:hover:text-sky-300 active:scale-[0.98] transition-all disabled:opacity-60 whitespace-nowrap shrink-0"
+                    onClick={() => void handleAuthAction('signin')}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-3 text-sm font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-200 dark:hover:border-sky-500/60 dark:hover:text-sky-300 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
                   >
                     <LogIn className="h-4 w-4 text-blue-700 dark:text-sky-400" />
-                    <span>{signingIn === 'signin' ? 'Signing in...' : 'Sign in'}</span>
+                    <span>Sign in</span>
                   </button>
                 )}
               </div>
@@ -624,14 +606,13 @@ export function LandingPage({
 
                             <button
                               type="button"
-                              onClick={() => void handleGoogleAuth('signin')}
-                              disabled={signingIn !== null}
-                              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors disabled:opacity-60"
+                              onClick={() => void handleAuthAction('signin')}
+                              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors"
                             >
                               <span>
                                 {user
                                   ? 'Open Workspace for Full Server Scan & PDF'
-                                  : 'Sign in with Google to Run Full Forensic Scan & PDF'}
+                                  : 'Sign in to Run Full Forensic Scan & PDF'}
                               </span>
                               <ArrowRight className="h-3.5 w-3.5" />
                             </button>
@@ -877,6 +858,18 @@ export function LandingPage({
             <span>Client-side SHA-256 pre-checks · Full server forensics &amp; PDF export in workspace</span>
           </div>
         </footer>
+        <AuthModal
+          isOpen={authModalMode !== null}
+          initialMode={authModalMode ?? 'signin'}
+          onClose={() => {
+            setAuthModalMode(null);
+            onCloseAuthModal?.();
+          }}
+          onAuthenticated={() => {
+            setAuthModalMode(null);
+            onEnterWorkspace();
+          }}
+        />
       </div>
     </MotionConfig>
   );

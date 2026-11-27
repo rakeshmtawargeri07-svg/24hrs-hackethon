@@ -1,4 +1,6 @@
-import { User } from 'firebase/auth';
+export interface AuthTokenUser {
+  getIdToken: () => Promise<string>;
+}
 
 const TRANSIENT_STATUSES = new Set([502, 503, 504]);
 
@@ -48,7 +50,7 @@ export async function ensureServerReady(maxWaitMs = 12_000): Promise<'ok' | 'aut
 }
 
 export async function apiFetch<T>(
-  user: User,
+  user: AuthTokenUser,
   url: string,
   options: RequestInit = {}
 ): Promise<T> {

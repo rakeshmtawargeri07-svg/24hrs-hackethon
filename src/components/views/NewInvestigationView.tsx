@@ -1,5 +1,4 @@
 import {
-  CheckSquare,
   Columns2,
   FileAudio,
   FileImage,
@@ -8,10 +7,10 @@ import {
   Layers,
   Loader2,
   Play,
-  ShieldCheck,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, ensureServerReady } from '../../lib/api';
@@ -49,39 +48,6 @@ const ACCEPTED_EXTS = [
   '.docx',
 ];
 
-const ENGINE_MODULES = [
-  {
-    id: 'fft',
-    name: '2D-FFT & Frequency Artifacts',
-    desc: 'Detects synthetic upsampling grids & radial spectral anomalies',
-    modalities: ['image', 'video'] as EvidenceModality[],
-  },
-  {
-    id: 'ela',
-    name: 'Error Level Analysis (ELA)',
-    desc: 'Maps differential compression rates & localized splice regions',
-    modalities: ['image'] as EvidenceModality[],
-  },
-  {
-    id: 'temporal',
-    name: 'Video Temporal Frame Check',
-    desc: 'Evaluates keyframe luminance jitter, face consistency & pixel jumps',
-    modalities: ['video'] as EvidenceModality[],
-  },
-  {
-    id: 'audio',
-    name: 'Voice Clone & Spectral MFCC',
-    desc: 'Screens STFT cutoff, noise floor & synthetic formant patterns',
-    modalities: ['audio'] as EvidenceModality[],
-  },
-  {
-    id: 'stylometry',
-    name: 'Linguistic & Stylometry AI',
-    desc: 'Computes burstiness, lexical diversity & cross-modal claims',
-    modalities: ['text', 'audio', 'video'] as EvidenceModality[],
-  },
-];
-
 function detectModality(filename: string): EvidenceModality | null {
   const lower = filename.toLowerCase();
   if (/\.(jpg|jpeg|png|webp)$/.test(lower)) return 'image';
@@ -89,6 +55,13 @@ function detectModality(filename: string): EvidenceModality | null {
   if (/\.(mp3|wav|m4a)$/.test(lower)) return 'audio';
   if (/\.(txt|pdf|docx)$/.test(lower)) return 'text';
   return null;
+}
+
+function friendlyModalityName(m: EvidenceModality): string {
+  if (m === 'image') return 'Photo';
+  if (m === 'video') return 'Video';
+  if (m === 'audio') return 'Audio';
+  return 'Document';
 }
 
 export function NewInvestigationView({
@@ -104,9 +77,6 @@ export function NewInvestigationView({
 }) {
   const { user } = useAuth();
   const [title, setTitle] = useState('');
-  const [priority, setPriority] = useState('Standard Review');
-  const [description, setDescription] = useState('');
-  const [pastedTextTitle, setPastedTextTitle] = useState('accompanying-transcript.txt');
   const [pastedText, setPastedText] = useState('');
   const [stagedFiles, setStagedFiles] = useState<StagedFile[]>([]);
   const [dragActive, setDragActive] = useState(false);
@@ -132,7 +102,7 @@ export function NewInvestigationView({
       const modality = detectModality(file.name);
       if (!modality) {
         setErrorMsg(
-          `Unsupported format: "${file.name}". Allowed: ${ACCEPTED_EXTS.join(', ')}`
+          `Unsupported file "${file.name}". Please choose a photo, video, audio clip, or document.`
         );
         continue;
       }
@@ -146,7 +116,7 @@ export function NewInvestigationView({
             lastModified: file.lastModified,
           });
         } catch {
-          // Keep original File handle if arrayBuffer read fails
+          // Keep original handle
         }
       }
 
@@ -161,10 +131,10 @@ export function NewInvestigationView({
         previewUrl,
         statusText:
           modality === 'video'
-            ? 'Extracting video keyframes...'
+            ? 'Preparing video frames...'
             : modality === 'audio'
-            ? 'Computing acoustic waveform...'
-            : 'Ready for SHA-256 & signal analysis',
+            ? 'Preparing audio...'
+            : 'Ready to check',
       };
 
       setStagedFiles((prev) => [...prev, initial]);
@@ -179,8 +149,8 @@ export function NewInvestigationView({
                   videoData,
                   statusText:
                     videoData.keyframes.length > 0
-                      ? `${videoData.keyframes.length} keyframes sampled · ${videoData.durationSec.toFixed(1)}s`
-                      : 'Codec preview unavailable (container metadata only)',
+                      ? `${videoData.keyframes.length} moments · ${videoData.durationSec.toFixed(1)}s`
+                      : 'Video ready',
                 }
               : s
           )
@@ -194,8 +164,8 @@ export function NewInvestigationView({
                   ...s,
                   audioData,
                   statusText: audioData
-                    ? `${audioData.durationSec.toFixed(1)}s · ${audioData.sampleRate} Hz · ${audioData.channels}ch`
-                    : 'Audio metadata ready (browser decode unavailable)',
+                    ? `${audioData.durationSec.toFixed(1)}s audio`
+                    : 'Audio ready',
                 }
               : s
           )
@@ -230,8 +200,6 @@ export function NewInvestigationView({
 
   const handleClearForm = () => {
     setTitle('');
-    setPriority('Standard Review');
-    setDescription('');
     setPastedText('');
     setErrorMsg(null);
     clearAllStaged();
@@ -249,26 +217,20 @@ export function NewInvestigationView({
     e.preventDefault();
     if (!user) return;
     if (stagedFiles.length === 0 && !pastedText.trim()) {
-      setErrorMsg('Please attach at least one evidence file or enter text/caption evidence.');
+      setErrorMsg('Add a file or paste some text before starting a check.');
       return;
     }
 
     setErrorMsg(null);
     setSubmitting(true);
-    setProgressStage('Uploading evidence and computing SHA-256 hashes...');
+    setProgressStage('Uploading your files...');
 
     try {
       const formData = new FormData();
-      formData.append('title', title.trim() || `Case ${new Date().toLocaleDateString()}`);
-      const fullDescription = [
-        priority !== 'Standard Review' ? `[Priority: ${priority}]` : '',
-        description.trim(),
-      ]
-        .filter(Boolean)
-        .join(' ');
-      formData.append('description', fullDescription);
+      formData.append('title', title.trim() || `Media Check (${new Date().toLocaleDateString()})`);
+      formData.append('description', '');
       if (pastedText.trim()) {
-        formData.append('pastedTextTitle', pastedTextTitle.trim() || 'accompanying-text.txt');
+        formData.append('pastedTextTitle', 'pasted-notes.txt');
         formData.append('pastedText', pastedText.trim());
       }
 
@@ -286,20 +248,20 @@ export function NewInvestigationView({
         formData.append('files', item.file);
       }
 
-      setProgressStage('Connecting to analysis server...');
+      setProgressStage('Connecting to server...');
       const readiness = await ensureServerReady(12_000);
       if (readiness === 'auth_redirect') {
         throw new Error(
-          'Your preview session expired. Please click the Reload icon (↻) at the top of the preview bar, then run your check again.'
+          'Your preview session expired. Please click Reload at the top of the preview bar, then try again.'
         );
       }
       if (readiness === 'timeout') {
         throw new Error(
-          'Analysis server is still waking up. Please wait a moment and click Run Forensic Analysis again.'
+          'Server is still waking up. Please wait a moment and click Check Now again.'
         );
       }
 
-      setProgressStage('Running modality analyzers & cross-modal correlation...');
+      setProgressStage('Checking for signs of AI or editing...');
       const res = await apiFetch<{ investigation: InvestigationDetail }>(
         user,
         '/api/investigations/analyze',
@@ -311,7 +273,7 @@ export function NewInvestigationView({
 
       onInvestigationCreated(res.investigation);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Analysis failed. Please verify the uploaded files and retry.');
+      setErrorMsg(err?.message || 'Check failed. Please verify your files and try again.');
     } finally {
       setSubmitting(false);
       setProgressStage('');
@@ -325,123 +287,60 @@ export function NewInvestigationView({
     return FileText;
   };
 
-  const activeModalities = new Set<EvidenceModality>(stagedFiles.map((f) => f.modality));
-  if (pastedText.trim()) activeModalities.add('text');
-
   const totalItemsQueued = stagedFiles.length + (pastedText.trim() ? 1 : 0);
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
-      {/* Header & Intake Mode Switcher */}
+    <form onSubmit={handleSubmit} className="space-y-7">
+      {/* Header & Mode Switcher */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-sky-400">
-            Intake Protocol · Chain of Custody Ready
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-            New Forensic Investigation
+          <h1 className="text-[28px] font-bold tracking-tight text-[#020C21] dark:text-slate-50">
+            Check Media &amp; Text
           </h1>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500 dark:text-slate-400">
-            Configure case metadata, upload target media (images, video, audio, documents), or switch to dual-photo comparison.
+          <p className="mt-1.5 max-w-2xl text-[15px] text-[#4D5B77] dark:text-slate-400">
+            Drop a photo, video, voice clip, document, or paste text to see if it looks genuine or AI-generated.
           </p>
         </div>
 
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-white p-1.5 shadow-2xs dark:border-slate-800 dark:bg-[#11192B]">
-          <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white dark:bg-sky-500 dark:text-slate-950">
-            <Layers className="h-3.5 w-3.5" />
-            <span>Multi-Modal Investigation</span>
+        <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-white/85 bg-white/75 backdrop-blur-xl p-1.5 shadow-[0_8px_24px_rgba(28,52,92,0.06)] dark:border-white/10 dark:bg-[#0D172E]/85">
+          <span className="inline-flex items-center gap-2 rounded-full bg-[#0F1B31] px-4 py-2 text-sm font-semibold text-white dark:bg-[#5F88B4] dark:text-white whitespace-nowrap shrink-0">
+            <Layers className="h-4 w-4" />
+            <span>Check Any Files</span>
           </span>
           {onSwitchToCompare && (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.96 }}
               onClick={onSwitchToCompare}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors"
+              className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium text-[#4D5B77] hover:bg-white hover:text-[#020C21] dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-slate-100 transition-colors whitespace-nowrap shrink-0"
             >
-              <Columns2 className="h-3.5 w-3.5" />
-              <span>Dual Reference (Real vs. Suspicious)</span>
-            </button>
+              <Columns2 className="h-4 w-4" />
+              <span>Compare Two Photos</span>
+            </motion.button>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left Column */}
-        <div className="space-y-5 lg:col-span-8">
-          {/* 01 Case Identity & Priority */}
-          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-[#11192B] space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-50 font-mono text-xs font-bold text-blue-700 dark:bg-sky-500/15 dark:text-sky-400">
-                  01
-                </span>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Case Identity &amp; Priority
-                </h2>
-              </div>
-              <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                Chain of Custody Enabled
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
-              <div className="sm:col-span-8">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Case Identifier / Label
-                </label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g., Executive Speech & Press Clip Verification"
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-500 transition-colors"
-                />
-              </div>
-
-              <div className="sm:col-span-4">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Priority Classification
-                </label>
-                <select
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value)}
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:focus:border-sky-500 transition-colors"
+      {/* Balanced Two-Column Studio Canvas */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-stretch">
+        {/* Left Column: Upload Dropzone & Staged Files */}
+        <div className="tl-card flex flex-col justify-between p-6 sm:p-7 lg:col-span-7">
+          <div className="flex flex-1 flex-col">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold text-[#020C21] dark:text-slate-100">
+                Upload Files
+              </h2>
+              {stagedFiles.length > 0 && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  onClick={clearAllStaged}
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-[#59627E] hover:text-rose-700 dark:text-slate-400 dark:hover:text-rose-300 transition-colors"
                 >
-                  <option value="Standard Review">Standard Review</option>
-                  <option value="High · Urgent Review">High · Urgent Review</option>
-                  <option value="Archival Verification">Archival Verification</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Investigative Context &amp; Custody Notes (Optional)
-              </label>
-              <textarea
-                rows={3}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Document provenance source (e.g., social intercept, broadcast archival feed), claimed origin, or specific suspicion vectors..."
-                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-500 transition-colors"
-              />
-            </div>
-          </div>
-
-          {/* 02 Media Ingestion Portal */}
-          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-[#11192B]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-50 font-mono text-xs font-bold text-blue-700 dark:bg-sky-500/15 dark:text-sky-400">
-                  02
-                </span>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Media Ingestion Portal
-                </h2>
-              </div>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-blue-700 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Auto-Hash (SHA-256)
-              </span>
+                  <Trash2 className="h-4 w-4" />
+                  <span>Remove all</span>
+                </motion.button>
+              )}
             </div>
 
             <label
@@ -451,35 +350,21 @@ export function NewInvestigationView({
               }}
               onDragLeave={() => setDragActive(false)}
               onDrop={handleDrop}
-              className={`mt-4 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition-colors ${
+              className={`mt-4 flex flex-1 min-h-[280px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-8 text-center transition-all ${
                 dragActive
-                  ? 'border-blue-600 bg-blue-50/70 dark:border-sky-400 dark:bg-sky-500/10'
-                  : 'border-slate-300 bg-slate-50/70 hover:border-blue-400 hover:bg-blue-50/25 dark:border-slate-700 dark:bg-[#0B1120] dark:hover:border-sky-500/60'
+                  ? 'scale-[1.01] border-[#4A78B0] bg-[#4A78B0]/12 dark:border-[#7EB2EB] dark:bg-[#5F88B4]/15'
+                  : 'border-[#020C21]/18 bg-[#E6EDF6]/55 hover:border-[#4A78B0]/60 hover:bg-[#E6EDF6]/90 dark:border-white/15 dark:bg-[#081022] dark:hover:border-[#7EB2EB]/50'
               }`}
             >
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-blue-700 dark:bg-sky-500/15 dark:text-sky-400">
-                <UploadCloud className="h-6 w-6" />
+              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-[#4A78B0]/14 text-[#1D4E89] dark:bg-[#5F88B4]/20 dark:text-[#89B8EA]">
+                <UploadCloud className="h-7 w-7" />
               </div>
-              <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                Drop target evidence here, or browse system
+              <p className="mt-4 text-lg font-semibold text-[#020C21] dark:text-slate-100">
+                Drop files here or click to browse
               </p>
-              <p className="mt-1 font-mono text-xs text-slate-500 dark:text-slate-400">
-                Supports up to 12 files · Max 60 MB per file
+              <p className="mt-1.5 text-[15px] text-[#4D5B77] dark:text-slate-400">
+                Photos, videos, voice clips, or documents
               </p>
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                <span className="rounded border border-slate-200 bg-white px-2.5 py-1 dark:border-slate-700 dark:bg-[#11192B]">
-                  Images: JPG, PNG, WEBP
-                </span>
-                <span className="rounded border border-slate-200 bg-white px-2.5 py-1 dark:border-slate-700 dark:bg-[#11192B]">
-                  Video: MP4, MOV, AVI
-                </span>
-                <span className="rounded border border-slate-200 bg-white px-2.5 py-1 dark:border-slate-700 dark:bg-[#11192B]">
-                  Audio: WAV, MP3, M4A
-                </span>
-                <span className="rounded border border-slate-200 bg-white px-2.5 py-1 dark:border-slate-700 dark:bg-[#11192B]">
-                  Docs: TXT, PDF, DOCX
-                </span>
-              </div>
               <input
                 type="file"
                 multiple
@@ -491,250 +376,161 @@ export function NewInvestigationView({
                 className="hidden"
               />
             </label>
+          </div>
 
-            {/* Optional Pasted Text / Transcript */}
-            <div className="mt-5 border-t border-slate-100 pt-5 dark:border-slate-800">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Accompanying Transcript, Prompt, or Text (Optional AI Verification)
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={pastedTextTitle}
-                    onChange={(e) => setPastedTextTitle(e.target.value)}
-                    aria-label="Text document filename"
-                    className="w-48 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-200 dark:focus:border-sky-500"
-                  />
-                  {pastedText && (
-                    <button
-                      type="button"
-                      onClick={() => setPastedText('')}
-                      className="text-xs font-medium text-blue-700 hover:text-blue-600 dark:text-sky-400 dark:hover:text-sky-300"
-                    >
-                      Clear Text Buffer
-                    </button>
-                  )}
+          {/* Only display queued files once the user adds something */}
+          <AnimatePresence initial={false}>
+            {stagedFiles.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2 }}
+                className="overflow-hidden"
+              >
+                <div className="mt-5 space-y-2.5 border-t border-[#020C21]/10 pt-5 dark:border-white/10">
+                  <p className="text-sm font-semibold text-[#020C21] dark:text-slate-200">
+                    Added ({stagedFiles.length})
+                  </p>
+                  <div className="max-h-60 space-y-2.5 overflow-y-auto pr-1">
+                    {stagedFiles.map((item) => {
+                      const Icon = iconForModality(item.modality);
+                      return (
+                        <motion.div
+                          key={item.id}
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.16 }}
+                          className="flex items-center gap-3.5 rounded-2xl border border-[#020C21]/10 bg-[#E6EDF6]/65 p-3 dark:border-white/10 dark:bg-[#081022]"
+                        >
+                          {item.modality === 'image' && item.previewUrl ? (
+                            <img
+                              src={item.previewUrl}
+                              alt={item.file.name}
+                              className="h-11 w-11 shrink-0 rounded-xl border border-white/80 object-cover dark:border-white/15"
+                            />
+                          ) : (
+                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#020C21]/10 bg-white text-[#1D4E89] dark:border-white/10 dark:bg-[#0D172E] dark:text-[#7EB2EB]">
+                              <Icon className="h-5 w-5" />
+                            </div>
+                          )}
+
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[15px] font-semibold text-[#020C21] dark:text-slate-100">
+                              {item.file.name}
+                            </p>
+                            <p className="text-xs text-[#4D5B77] dark:text-slate-400">
+                              {friendlyModalityName(item.modality)} · {item.statusText}
+                            </p>
+                          </div>
+
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.9 }}
+                            onClick={() => removeStagedFile(item.id)}
+                            aria-label={`Remove ${item.file.name}`}
+                            className="rounded-lg p-2 text-[#59627E] hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/15 dark:hover:text-rose-300 transition-colors"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </motion.button>
+                        </motion.div>
+                      );
+                    })}
+                  </div>
                 </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* Right Column: Paste Text & Run Check */}
+        <div className="tl-card flex flex-col justify-between gap-5 p-6 sm:p-7 lg:col-span-5">
+          <div className="space-y-5">
+            <div>
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold text-[#020C21] dark:text-slate-100">
+                  Or Paste Text
+                </h2>
+                {pastedText && (
+                  <button
+                    type="button"
+                    onClick={() => setPastedText('')}
+                    className="text-sm font-medium text-[#1D4E89] hover:text-[#4A78B0] dark:text-[#7EB2EB] dark:hover:text-[#9FC7F4]"
+                  >
+                    Clear text
+                  </button>
+                )}
               </div>
               <textarea
-                rows={4}
+                rows={7}
                 value={pastedText}
                 onChange={(e) => setPastedText(e.target.value)}
-                placeholder="Paste article content, speech transcription, social post caption, or suspected LLM text to analyze stylometry and cross-check against media..."
-                className="mt-2 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-500 transition-colors"
+                placeholder="Paste any article, message, or post caption you want checked..."
+                className="mt-3 w-full rounded-2xl border border-[#020C21]/12 bg-[#E6EDF6]/65 px-4 py-3 text-[15px] leading-relaxed text-[#020C21] placeholder-[#59627E] focus:border-[#4A78B0] focus:bg-white focus:outline-none dark:border-white/12 dark:bg-[#081022] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-[#7EB2EB] transition-colors"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-[#020C21] dark:text-slate-300">
+                Title (Optional)
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., Profile photo or news post"
+                className="mt-2 w-full rounded-xl border border-[#020C21]/12 bg-[#E6EDF6]/65 px-4 py-2.5 text-[15px] text-[#020C21] placeholder-[#59627E] focus:border-[#4A78B0] focus:bg-white focus:outline-none dark:border-white/12 dark:bg-[#081022] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-[#7EB2EB] transition-colors"
               />
             </div>
           </div>
 
-          {/* Staged Forensic Targets Queue */}
-          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-[#11192B]">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Staged Forensic Targets
-                </h2>
-                <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-blue-700 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300">
-                  {totalItemsQueued} Queued
-                </span>
-              </div>
-
-              {stagedFiles.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearAllStaged}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-rose-700 dark:text-slate-400 dark:hover:text-rose-300 transition-colors"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Remove All</span>
-                </button>
-              )}
-            </div>
-
-            {totalItemsQueued === 0 ? (
-              <p className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-400">
-                No files staged yet. Drop media above or paste text to queue forensic targets.
-              </p>
-            ) : (
-              <div className="mt-4 space-y-2.5">
-                {stagedFiles.map((item) => {
-                  const Icon = iconForModality(item.modality);
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-[#0B1120]"
-                    >
-                      {item.modality === 'image' && item.previewUrl ? (
-                        <img
-                          src={item.previewUrl}
-                          alt={item.file.name}
-                          className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 object-cover dark:border-slate-700"
-                        />
-                      ) : (
-                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-blue-700 dark:border-slate-800 dark:bg-[#161F33] dark:text-sky-400">
-                          <Icon className="h-5 w-5" />
-                        </div>
-                      )}
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                            {item.file.name}
-                          </p>
-                          <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-blue-700 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300">
-                            {item.file.size >= 1024 * 1024
-                              ? `${(item.file.size / (1024 * 1024)).toFixed(2)} MB`
-                              : `${(item.file.size / 1024).toFixed(1)} KB`}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                          {item.modality.toUpperCase()} · {item.statusText}
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => removeStagedFile(item.id)}
-                        aria-label={`Remove ${item.file.name}`}
-                        className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-500/15 dark:hover:text-rose-300 transition-colors"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  );
-                })}
-
-                {pastedText.trim() && (
-                  <div className="flex items-center gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-[#0B1120]">
-                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-blue-700 dark:border-slate-800 dark:bg-[#161F33] dark:text-sky-400">
-                      <FileText className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
-                          {pastedTextTitle}
-                        </p>
-                        <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-blue-700 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300">
-                          {pastedText.trim().length} chars
-                        </span>
-                      </div>
-                      <p className="mt-0.5 line-clamp-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {pastedText}
-                      </p>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right Column: Active Engine Suite & Launch */}
-        <div className="space-y-5 lg:col-span-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#11192B]">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-50 font-mono text-xs font-bold text-blue-700 dark:bg-sky-500/15 dark:text-sky-400">
-                  03
-                </span>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Active Engine Suite
-                </h2>
-              </div>
-              <span className="font-mono text-[11px] font-semibold text-blue-700 dark:text-sky-400">
-                {activeModalities.size > 0
-                  ? `${
-                      ENGINE_MODULES.filter((m) =>
-                        m.modalities.some((mod) => activeModalities.has(mod))
-                      ).length
-                    }/${ENGINE_MODULES.length} Matched`
-                  : `${ENGINE_MODULES.length}/${ENGINE_MODULES.length} Ready`}
-              </span>
-            </div>
-
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              TruthLens automatically dispatches each staged asset through its signal &amp; multimodal analyzers:
-            </p>
-
-            <div className="mt-4 space-y-2.5">
-              {ENGINE_MODULES.map((eng) => {
-                const isEngaged =
-                  activeModalities.size === 0 ||
-                  eng.modalities.some((m) => activeModalities.has(m));
-                return (
-                  <div
-                    key={eng.id}
-                    className={`flex items-start gap-2.5 rounded-lg border p-3 transition-colors ${
-                      isEngaged
-                        ? 'border-blue-100 bg-blue-50/40 dark:border-sky-500/30 dark:bg-sky-500/10'
-                        : 'border-slate-200 bg-slate-50/60 opacity-60 dark:border-slate-800 dark:bg-[#0B1120]'
-                    }`}
-                  >
-                    <CheckSquare
-                      className={`mt-0.5 h-4 w-4 shrink-0 ${
-                        isEngaged ? 'text-blue-700 dark:text-sky-400' : 'text-slate-400'
-                      }`}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        {eng.name}
-                      </p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                        {eng.desc}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#11192B] space-y-4">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-500 dark:text-slate-400">Queued Assets</span>
-              <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                {totalItemsQueued} target(s)
-              </span>
-            </div>
-
+          <div className="space-y-3 border-t border-[#020C21]/10 pt-5 dark:border-white/10">
             {errorMsg && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
+              <div className="rounded-xl border border-rose-200 bg-rose-50/85 p-3.5 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
                 {errorMsg}
               </div>
             )}
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors disabled:opacity-60"
-            >
-              {submitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span className="truncate">
-                    {progressStage || 'Analyzing...'} ({elapsedSec}s)
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-4 w-4 fill-current" />
-                  <span>Run Forensic Analysis</span>
-                </>
+            <div className="flex flex-wrap items-center gap-3">
+              <motion.button
+                type="submit"
+                whileHover={{ y: -1.5 }}
+                whileTap={{ scale: 0.96 }}
+                disabled={submitting}
+                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-[#0F1B31] px-6 py-3.5 text-[15px] font-semibold text-white shadow-[0_10px_24px_rgba(15,27,49,0.22)] hover:bg-[#1A2B45] dark:bg-[#5F88B4] dark:text-white dark:hover:bg-[#729BC7] transition-colors disabled:opacity-60 whitespace-nowrap"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4.5 w-4.5 animate-spin" />
+                    <span className="truncate">
+                      {progressStage || 'Checking...'} ({elapsedSec}s)
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-4.5 w-4.5 fill-current" />
+                    <span>
+                      {totalItemsQueued > 0
+                        ? `Check ${totalItemsQueued} ${totalItemsQueued === 1 ? 'Item' : 'Items'}`
+                        : 'Check Now'}
+                    </span>
+                  </>
+                )}
+              </motion.button>
+
+              {(totalItemsQueued > 0 || title.trim().length > 0) && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={submitting}
+                  onClick={handleClearForm}
+                  className="rounded-full border border-[#020C21]/12 bg-[#E6EDF6]/65 px-5 py-3.5 text-sm font-semibold text-[#020C21] hover:bg-white disabled:opacity-50 dark:border-white/15 dark:bg-[#081022] dark:text-slate-200 dark:hover:bg-white/5 transition-colors whitespace-nowrap"
+                >
+                  Clear
+                </motion.button>
               )}
-            </button>
-
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={handleClearForm}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-200 dark:hover:bg-slate-800 transition-colors"
-            >
-              Reset Investigation Form
-            </button>
-
-            <p className="text-center text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              All uploaded evidence is hashed via SHA-256 on intake and analyzed across isolated modality pipelines.
-            </p>
+            </div>
           </div>
         </div>
       </div>

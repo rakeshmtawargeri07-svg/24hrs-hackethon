@@ -1,58 +1,71 @@
-import {
-  ArrowLeftRight,
-  ArrowRight,
-  Check,
-  Columns2,
-  Copy,
-  FileCheck2,
-  FileText,
-  Fingerprint,
-  Image as ImageIcon,
-  LogIn,
-  LogOut,
-  RotateCcw,
-  UploadCloud,
-} from 'lucide-react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MotionConfig } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { ThemeToggle } from '../context/ThemeContext';
-import { analyzeTextStylometry } from '../services/signal/stylometry';
 import { AuthModal, AuthModalMode } from './AuthModal';
+import { LandingWorkbenchDrawer, WorkbenchTab } from './LandingWorkbenchDrawer';
 
-type ToolTab = 'precheck' | 'text' | 'compare';
+const HERO_POSTER_URL =
+  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260912_105822_bf7c2d53-9957-4521-bbbf-7c1ab7a70130.png';
+const HERO_VIDEO_URL =
+  'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260912_105953_21ad8049-9088-4a00-bad3-aee6b5575a2b.mp4';
 
-const TOOL_TABS: Array<{ id: ToolTab; label: string; icon: typeof UploadCloud }> = [
-  { id: 'precheck', label: 'Pre-Check File', icon: UploadCloud },
-  { id: 'text', label: 'Live Text Check', icon: FileText },
-  { id: 'compare', label: 'Compare Photos', icon: Columns2 },
+const PANEL_ENGINES: Array<{
+  id: 'fft' | 'ela' | 'mfcc' | 'sha';
+  label: string;
+  title: string;
+  lines: [string, string, string];
+  prog: string;
+  drawerTab: WorkbenchTab;
+}> = [
+  {
+    id: 'fft',
+    label: '2D-FFT',
+    title: 'Multi-Modal',
+    lines: ['Image, Video', 'Audio & Text', 'Forensics Lab'],
+    prog: '31%',
+    drawerTab: 'compare',
+  },
+  {
+    id: 'ela',
+    label: 'ELA',
+    title: 'Pixel Delta',
+    lines: ['JPEG Error', 'Compression', 'Residual Map'],
+    prog: '56%',
+    drawerTab: 'compare',
+  },
+  {
+    id: 'mfcc',
+    label: 'MFCC',
+    title: 'Voice Audit',
+    lines: ['Spectral Cutoff', '& Stylometry', 'Signal Check'],
+    prog: '79%',
+    drawerTab: 'text',
+  },
+  {
+    id: 'sha',
+    label: 'SHA',
+    title: 'SHA-256 Lab',
+    lines: ['WebCrypto Hash', 'Signed Vault', '& PDF Dossier'],
+    prog: '100%',
+    drawerTab: 'precheck',
+  },
 ];
 
-const SAMPLE_AI_TEXT =
-  'Furthermore, the seamless integration of emerging technologies underscores the importance of establishing robust governance frameworks. Moreover, it is worth noting that stakeholders must delve into holistic strategies across this ever-evolving landscape.';
+const cssVars = (vars: Record<string, string | number>): React.CSSProperties =>
+  vars as unknown as React.CSSProperties;
 
-const SAMPLE_HUMAN_TEXT =
-  'Honestly, the draft still feels rushed—we cut two charts before noon because Tuesday’s camera timestamps did not match. Leave the raw notes below so Sam can check the files before 4 PM.';
-
-async function computeSha256Hex(buffer: ArrayBuffer): Promise<string> {
-  if (!crypto?.subtle) return 'Unavailable in this browser context';
-  const digest = await crypto.subtle.digest('SHA-256', buffer);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-interface PrecheckInfo {
-  filename: string;
-  sizeLabel: string;
-  mime: string;
-  sha256: string;
-  kind: 'image' | 'audio' | 'text' | 'other';
-  dimensions?: string;
-  durationSec?: number;
-  waveformPeaks?: number[];
-  previewUrl?: string;
-  extractedPreview?: string;
+function ChevronSvg() {
+  return (
+    <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+      <path
+        d="m6.6 3.6 6 5.4-6 5.4"
+        stroke="#fff"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
 export function LandingPage({
@@ -66,172 +79,24 @@ export function LandingPage({
 }) {
   const { user, dbUser, logout, refreshProfile, authError, clearAuthError } = useAuth();
   const [authModalMode, setAuthModalMode] = useState<AuthModalMode | null>(initialAuthModal);
-  const [activeTab, setActiveTab] = useState<ToolTab>('precheck');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<WorkbenchTab>('precheck');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeEngineIdx, setActiveEngineIdx] = useState(0);
+  const [manualEnginePick, setManualEnginePick] = useState(false);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const burgerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setAuthModalMode(initialAuthModal);
   }, [initialAuthModal]);
 
-  // Tool 1: Real Client-Side File Pre-Check (SHA-256, dimensions, audio decode, text read)
-  const [dragActive, setDragActive] = useState(false);
-  const [prechecking, setPrechecking] = useState(false);
-  const [precheck, setPrecheck] = useState<PrecheckInfo | null>(null);
-  const [copiedHash, setCopiedHash] = useState(false);
-
-  // Tool 2: Real Live Text Stylometry (powered by analyzeTextStylometry)
-  const [liveText, setLiveText] = useState<string>('');
-
-  // Tool 3: Real Interactive Two-Photo Split Comparator
-  const [photoA, setPhotoA] = useState<{ name: string; url: string } | null>(null);
-  const [photoB, setPhotoB] = useState<{ name: string; url: string } | null>(null);
-  const [splitPos, setSplitPos] = useState<number>(50);
-  const [draggingSplit, setDraggingSplit] = useState<boolean>(false);
-  const splitBoxRef = useRef<HTMLDivElement | null>(null);
-
-  const stylometry = useMemo(() => analyzeTextStylometry(liveText), [liveText]);
-
-  const handleFilePrecheck = async (file: File) => {
-    setPrechecking(true);
-    setCopiedHash(false);
-    try {
-      const buf = await file.arrayBuffer();
-      const sha256 = await computeSha256Hex(buf);
-      const sizeLabel =
-        file.size >= 1024 * 1024
-          ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
-          : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-
-      if (file.type.startsWith('image/') || /\.(jpe?g|png|webp|gif)$/i.test(file.name)) {
-        const previewUrl = URL.createObjectURL(file);
-        const dimensions = await new Promise<string>((resolve) => {
-          const img = new Image();
-          img.onload = () => resolve(`${img.naturalWidth} × ${img.naturalHeight} px`);
-          img.onerror = () => resolve('Dimensions unreadable');
-          img.src = previewUrl;
-        });
-        setPrecheck((prev) => {
-          if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
-          return {
-            filename: file.name,
-            sizeLabel,
-            mime: file.type || 'image',
-            sha256,
-            kind: 'image',
-            dimensions,
-            previewUrl,
-          };
-        });
-      } else if (file.type.startsWith('audio/') || /\.(mp3|wav|m4a|ogg)$/i.test(file.name)) {
-        const previewUrl = URL.createObjectURL(file);
-        let durationSec = 0;
-        const waveformPeaks: number[] = [];
-        try {
-          const AudioCtx =
-            window.AudioContext ||
-            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-          if (AudioCtx) {
-            const ctx = new AudioCtx();
-            const decoded = await ctx.decodeAudioData(buf.slice(0));
-            durationSec = Number(decoded.duration.toFixed(2));
-            const chan = decoded.getChannelData(0);
-            const bucket = Math.max(1, Math.floor(chan.length / 24));
-            for (let i = 0; i < 24; i++) {
-              let maxVal = 0;
-              const start = i * bucket;
-              const end = Math.min(chan.length, start + bucket);
-              for (let j = start; j < end; j++) {
-                const v = Math.abs(chan[j]);
-                if (v > maxVal) maxVal = v;
-              }
-              waveformPeaks.push(Math.max(10, Math.min(100, Math.round(maxVal * 100))));
-            }
-            void ctx.close().catch(() => {});
-          }
-        } catch {
-          // Audio decode failed in browser; playback element still renders
-        }
-        setPrecheck((prev) => {
-          if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
-          return {
-            filename: file.name,
-            sizeLabel,
-            mime: file.type || 'audio',
-            sha256,
-            kind: 'audio',
-            durationSec,
-            waveformPeaks,
-            previewUrl,
-          };
-        });
-      } else if (
-        file.type.startsWith('text/') ||
-        /\.(txt|md|csv|json|log)$/i.test(file.name)
-      ) {
-        const text = new TextDecoder().decode(buf);
-        setPrecheck((prev) => {
-          if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
-          return {
-            filename: file.name,
-            sizeLabel,
-            mime: file.type || 'text/plain',
-            sha256,
-            kind: 'text',
-            extractedPreview: text.slice(0, 600),
-          };
-        });
-        setLiveText(text.slice(0, 8000));
-      } else {
-        setPrecheck((prev) => {
-          if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
-          return {
-            filename: file.name,
-            sizeLabel,
-            mime: file.type || 'document/media',
-            sha256,
-            kind: 'other',
-          };
-        });
-      }
-    } finally {
-      setPrechecking(false);
-    }
-  };
-
-  const handleCompareUpload = (slot: 'a' | 'b', file: File) => {
-    if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp)$/i.test(file.name)) return;
-    const url = URL.createObjectURL(file);
-    if (slot === 'a') {
-      setPhotoA((prev) => {
-        if (prev?.url) URL.revokeObjectURL(prev.url);
-        return { name: file.name, url };
-      });
-    } else {
-      setPhotoB((prev) => {
-        if (prev?.url) URL.revokeObjectURL(prev.url);
-        return { name: file.name, url };
-      });
-    }
-  };
-
-  const updateSplitFromPointer = (clientX: number) => {
-    if (!splitBoxRef.current) return;
-    const rect = splitBoxRef.current.getBoundingClientRect();
-    const pct = Math.max(5, Math.min(95, Math.round(((clientX - rect.left) / rect.width) * 100)));
-    setSplitPos(pct);
-  };
-
-  const handleCopyHash = async (hash: string) => {
-    try {
-      await navigator.clipboard.writeText(hash);
-      setCopiedHash(true);
-      setTimeout(() => setCopiedHash(false), 1800);
-    } catch {
-      // clipboard denied
-    }
-  };
-
   const handleAuthAction = async (mode: AuthModalMode) => {
     clearAuthError();
+    setMenuOpen(false);
     if (user) {
       if (!dbUser) {
         await refreshProfile().catch(() => {});
@@ -242,634 +107,605 @@ export function LandingPage({
     setAuthModalMode(mode);
   };
 
-  const renderHighlightedPhrases = () => {
-    const trimmed = liveText.trim();
-    if (!trimmed) {
-      return (
-        <span className="text-slate-400 dark:text-slate-500">
-          Paste or type text above to inspect phrasing patterns, sentence variance, and word diversity in real time.
-        </span>
-      );
-    }
-    if (stylometry.aiPhraseHits.length === 0) {
-      return <span>No common template transition phrases detected in this text.</span>;
-    }
-    const pattern = new RegExp(
-      `(${stylometry.aiPhraseHits
-        .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-        .join('|')})`,
-      'gi'
-    );
-    return trimmed.split(pattern).map((part, idx) => {
-      const hit = stylometry.aiPhraseHits.some((p) => p.toLowerCase() === part.toLowerCase());
-      return hit ? (
-        <mark
-          key={idx}
-          className="rounded bg-rose-100 px-1 font-medium text-rose-800 dark:bg-rose-500/25 dark:text-rose-200"
-        >
-          {part}
-        </mark>
-      ) : (
-        <React.Fragment key={idx}>{part}</React.Fragment>
-      );
-    });
+  const openDrawer = (tab: WorkbenchTab) => {
+    setMenuOpen(false);
+    setDrawerTab(tab);
+    setDrawerOpen(true);
   };
+
+  // Portrait burger menu interactions: outside click, Escape, and landscape resize
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (!menuOpen) return;
+      const target = e.target as Node | null;
+      if (
+        burgerRef.current &&
+        menuRef.current &&
+        target &&
+        !burgerRef.current.contains(target) &&
+        !menuRef.current.contains(target)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && menuOpen) {
+        setMenuOpen(false);
+        burgerRef.current?.focus();
+      }
+    };
+
+    const mq = window.matchMedia('(min-aspect-ratio: 1/1)');
+    const onMediaChange = (ev: MediaQueryListEvent) => {
+      if (ev.matches) setMenuOpen(false);
+    };
+
+    document.addEventListener('click', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    mq.addEventListener('change', onMediaChange);
+    return () => {
+      document.removeEventListener('click', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+      mq.removeEventListener('change', onMediaChange);
+    };
+  }, [menuOpen]);
+
+  // Background video plate: respect reduced motion & tab visibility
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    const q = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => {
+      if (q.matches) {
+        v.pause();
+        v.currentTime = 0;
+      } else {
+        v.play().catch(() => {});
+      }
+    };
+    q.addEventListener('change', sync);
+    const onVisibility = () => {
+      if (!document.hidden) sync();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    v.addEventListener('canplay', sync);
+    sync();
+    return () => {
+      q.removeEventListener('change', sync);
+      document.removeEventListener('visibilitychange', onVisibility);
+      v.removeEventListener('canplay', sync);
+    };
+  }, []);
+
+  // Auto-cycle panel engines subtly until the user interacts directly
+  useEffect(() => {
+    if (manualEnginePick) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setActiveEngineIdx((prev) => (prev + 1) % PANEL_ENGINES.length);
+    }, 4200);
+    return () => window.clearInterval(timer);
+  }, [manualEnginePick]);
+
+  // WAAPI entrance choreography (runs reliably per mount unless reduced-motion is preferred)
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    if (!('animate' in Element.prototype)) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+
+    stage.classList.add('pre');
+    const healTimer = window.setTimeout(() => {
+      stage.classList.remove('pre');
+    }, 4000);
+
+    const running: Animation[] = [];
+    let cancelled = false;
+    const rafId = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const EXPO = 'cubic-bezier(.16,1,.3,1)';
+      const SOFT = 'cubic-bezier(.22,.7,.25,1)';
+      const GLASS = 'cubic-bezier(.2,.75,.28,1)';
+      const s = window.matchMedia('(max-width: 640px)').matches ? 0.86 : 1;
+
+      const anim = (
+        el: Element | null | undefined,
+        keyframes: Keyframe[],
+        dur: number,
+        delay: number,
+        easing: string
+      ) => {
+        if (!el) return;
+        const a = el.animate(keyframes, {
+          duration: dur * s,
+          delay: delay * s,
+          easing,
+          fill: 'both',
+        });
+        running.push(a);
+      };
+
+      const rise = (el: Element | null | undefined, delay: number, dur: number) =>
+        anim(
+          el,
+          [
+            { clipPath: 'inset(100% 0 -14% 0)', translate: '0 .16em' },
+            { clipPath: 'inset(-18% 0 -14% 0)', translate: '0 0' },
+          ],
+          dur,
+          delay,
+          EXPO
+        );
+
+      const lift = (el: Element | null | undefined, delay: number, dist = '.7em', dur = 560) =>
+        anim(
+          el,
+          [
+            { opacity: 0, translate: `0 ${dist}` },
+            { opacity: 1, translate: '0 0' },
+          ],
+          dur,
+          delay,
+          SOFT
+        );
+
+      const settle = (
+        el: Element | null | undefined,
+        delay: number,
+        dur = 760,
+        from = 0.985,
+        dist = '1.1em'
+      ) =>
+        anim(
+          el,
+          [
+            { opacity: 0, scale: String(from), translate: `0 ${dist}` },
+            { opacity: 1, scale: '1', translate: '0 0' },
+          ],
+          dur,
+          delay,
+          GLASS
+        );
+
+      const q = (sel: string) => stage.querySelector(sel);
+      const qAll = (sel: string) => Array.from(stage.querySelectorAll(sel));
+
+      const h1Lines = qAll('h1 .sx');
+      const nums = qAll('.num');
+      const lbls = qAll('.lbl');
+
+      lift(q('.brand'), 60, '.55em', 600);
+      settle(q('.nav'), 150, 700, 0.99, '.5em');
+      settle(q('.cta'), 200, 700, 0.985, '.5em');
+      settle(q('.burger'), 150, 700, 0.9, '.4em');
+      lift(q('.eyebrow'), 300, '.8em', 520);
+      rise(h1Lines[0], 380, 980);
+      rise(h1Lines[1], 470, 980);
+      settle(q('.play'), 720, 640, 0.88, '.3em');
+      lift(q('.tag'), 770, '.7em', 560);
+      settle(q('.panel'), 800, 880, 0.982, '1.4em');
+      anim(q('.shield'), [{ scale: '0.86' }, { scale: '1' }], 700, 1020, EXPO);
+      anim(q('.dot'), [{ scale: '0' }, { scale: '1' }], 520, 1080, EXPO);
+      anim(q('.track i'), [{ scale: '0 1' }, { scale: '1 1' }], 820, 1120, EXPO);
+      rise(nums[0], 920, 860);
+      rise(nums[1], 990, 860);
+      lift(lbls[0], 1030, '.6em', 520);
+      lift(lbls[1], 1075, '.6em', 520);
+      anim(q('.slash'), [{ scale: '1 0' }, { scale: '1 1' }], 700, 1010, EXPO);
+      settle(q('.meet'), 1140, 820, 0.985, '1.2em');
+
+      Promise.all(running.map((a) => a.finished.catch(() => {}))).then(() => {
+        if (cancelled) return;
+        stage.classList.remove('pre');
+        running.forEach((a) => a.cancel());
+        running.length = 0;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(healTimer);
+      stage.classList.remove('pre');
+      running.forEach((a) => a.cancel());
+    };
+  }, []);
+
+  const currentEngine = PANEL_ENGINES[activeEngineIdx] ?? PANEL_ENGINES[0];
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex min-h-screen flex-col bg-[#F8FAFC] text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 transition-colors duration-200">
-        {/* Clean Navbar: TruthLens on left, Light/Dark + Google Sign-In on right */}
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-[#0B1120]/95">
-          <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-4 px-6 py-3.5">
-            <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0">
-              TruthLens
-            </span>
+      <div ref={stageRef} className="tl-hero-stage">
+      <div className="card">
+        <video
+          ref={videoRef}
+          className="bg"
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="auto"
+          disablePictureInPicture
+          aria-hidden="true"
+          poster={HERO_POSTER_URL}
+          src={HERO_VIDEO_URL}
+        />
+        <div className="tint" />
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              <ThemeToggle />
+        <div className="stack">
+          {/* Header Row */}
+          <div className="row">
+            <button
+              type="button"
+              onClick={() => openDrawer('precheck')}
+              className="brand l t"
+              style={cssVars({ '--x': 68, '--y': 47 })}
+              aria-label="TruthLens Workbench"
+            >
+              <svg className="mark" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                <defs>
+                  <clipPath id="tl-gclip">
+                    <circle cx="20" cy="20" r="18.2" />
+                  </clipPath>
+                </defs>
+                <circle cx="20" cy="20" r="18.4" stroke="#0d1b30" strokeWidth="1.1" />
+                <g
+                  clipPath="url(#tl-gclip)"
+                  stroke="#0d1b30"
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M13.2 4.6c3-.9 6.2-1 9.2-.1" strokeWidth="1.7" />
+                  <path
+                    d="M5.6 9.2c3.8-1.9 8-2.4 11.7-1.2 2.5.8 4.3 2.1 6.6 2.3 2 .2 4.2-.4 6.4-1.5"
+                    strokeWidth="2.3"
+                  />
+                  <path
+                    d="M2.6 13.9c4.4-2.4 9.4-3 13.6-1.5 2.4.9 4.1 2.3 6.4 2.4 2.3.1 4.7-1 7.1-2.4 1.6-.9 3.4-1.4 5.3-1.4"
+                    strokeWidth="2.7"
+                  />
+                  <path
+                    d="M1.6 18.7c4.8-2.7 10.1-3.2 14.4-1.6 1.8.7 3.2 1.6 4.7 2.1-1.7 1.3-3.4 2.2-5.1 2.6 2.9.5 5.9-.1 8.8-1.5 1.5-.7 2.9-1.6 4.4-2.3 1.9-.9 3.9-1.3 5.9-1.1"
+                    strokeWidth="2.9"
+                  />
+                  <path
+                    d="M1.9 24.1c4.5-2.4 9.6-3 13.9-1.6 2.3.7 4 1.9 6.2 2 2.4.1 5-.9 7.5-2.3 1.6-.9 3.3-1.4 5-1.4"
+                    strokeWidth="2.8"
+                  />
+                  <path
+                    d="M3.7 28.8c4.1-2 8.7-2.5 12.6-1.3 2.2.7 3.8 1.8 5.9 1.8 2.3.1 4.8-.8 7.1-2.1 1.2-.7 2.5-1.1 3.8-1.2"
+                    strokeWidth="2.4"
+                  />
+                  <path
+                    d="M7.6 32.9c3.5-1.5 7.4-1.9 10.6-.9 1.9.6 3.3 1.4 5 1.5 1.6.1 3.3-.3 5-1.1"
+                    strokeWidth="1.9"
+                  />
+                  <path d="M13.6 35.8c2.8-.9 5.8-1 8.6-.2" strokeWidth="1.5" />
+                </g>
+              </svg>
+              <b className="sx" style={cssVars({ '--sx': 0.894 })}>
+                TruthLens
+              </b>
+            </button>
+
+            <button
+              ref={burgerRef}
+              type="button"
+              className="burger"
+              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={menuOpen}
+              aria-controls="site-menu"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen((prev) => !prev);
+              }}
+            >
+              <i />
+              <i />
+            </button>
+
+            <div
+              ref={menuRef}
+              id="site-menu"
+              className="menu"
+              data-open={menuOpen ? 'true' : undefined}
+            >
+              <nav className="nav" aria-label="Primary">
+                <button
+                  type="button"
+                  onClick={() => openDrawer('precheck')}
+                  className="nav-action nav-action-explore"
+                >
+                  <i className="n-home">
+                    <svg viewBox="0 0 20 21" fill="none" aria-hidden="true">
+                      <path
+                        d="M2 8.4 10 2l8 6.4V18a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"
+                        stroke="#202940"
+                        strokeWidth="1.7"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </i>
+                  <span>Explore</span>
+                </button>
+
+                <hr className="n-div" />
+
+                <button
+                  type="button"
+                  onClick={() => openDrawer('product')}
+                  className="nav-action nav-action-product"
+                >
+                  <i className="n-grid">
+                    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                      <rect
+                        x="1"
+                        y="1"
+                        width="7.4"
+                        height="7.4"
+                        rx="1.7"
+                        stroke="#202940"
+                        strokeWidth="1.7"
+                      />
+                      <rect
+                        x="11.6"
+                        y="1"
+                        width="7.4"
+                        height="7.4"
+                        rx="1.7"
+                        stroke="#202940"
+                        strokeWidth="1.7"
+                      />
+                      <rect
+                        x="1"
+                        y="11.6"
+                        width="7.4"
+                        height="7.4"
+                        rx="1.7"
+                        stroke="#202940"
+                        strokeWidth="1.7"
+                      />
+                      <rect
+                        x="11.6"
+                        y="11.6"
+                        width="7.4"
+                        height="7.4"
+                        rx="1.7"
+                        stroke="#202940"
+                        strokeWidth="1.7"
+                      />
+                    </svg>
+                  </i>
+                  <span>Product</span>
+                </button>
+              </nav>
+
               <button
                 type="button"
-                onClick={() => void handleAuthAction('signin')}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0"
+                onClick={() => void handleAuthAction(user ? 'signin' : 'signup')}
+                className="cta l t r"
+                style={cssVars({ '--x': 58, '--y': 30 })}
               >
-                <span>{user ? 'Open Workspace' : 'Sign in'}</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                <span>{user ? 'Open Workspace' : 'Get started'}</span>
+                <span className="knob">
+                  <ChevronSvg />
+                </span>
               </button>
             </div>
           </div>
-        </header>
 
-        <main className="mx-auto flex w-full max-w-[1280px] flex-1 items-center px-6 py-10 lg:py-14">
-          <section className="grid w-full grid-cols-1 items-center gap-10 lg:grid-cols-12">
-            {/* Hero Left: Clear Purpose + Quick Tool Selection + Google Auth */}
-            <motion.div
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-5 space-y-6"
+          {/* Center Hero Block + Glass Telemetry Panel */}
+          <div className="hero-blk">
+            <p
+              className="eyebrow l c sx"
+              style={cssVars({ '--x': 65.7, '--y': -209.2, '--sx': 0.9293 })}
             >
-              <div>
-                <p className="font-mono text-xs font-semibold uppercase tracking-wider text-blue-700 dark:text-sky-400">
-                  Multimodal Digital Forensics
-                </p>
-                <h1
-                  className="mt-2.5 font-bold tracking-tight text-slate-900 dark:text-slate-50"
-                  style={{
-                    fontSize: 'clamp(2.25rem, 3.6vw, 3.15rem)',
-                    lineHeight: 1.08,
-                    textWrap: 'balance',
-                  }}
-                >
-                  Verify photos, voice, video, and text before you trust them.
-                </h1>
-                <p className="mt-3.5 max-w-md text-[15px] leading-relaxed text-slate-600 dark:text-slate-300">
-                  Pre-check file hashes, measure live writing stylometry, or slide-compare two photos right in your browser—then sign in for 2D-FFT spectral checks, deepfake screening, and PDF reports.
-                </p>
+              Multimodal Digital Forensics
+            </p>
+
+            <h1 className="l c" style={cssVars({ '--x': 62.6, '--y': -167.3 })}>
+              <span className="sx" style={cssVars({ '--sx': 0.9431 })}>
+                Verify Media
+              </span>
+              <br />
+              <span className="sx" style={cssVars({ '--sx': 0.9792 })}>
+                Before You Trust.
+              </span>
+            </h1>
+
+            <div className="tagrow">
+              <button
+                type="button"
+                onClick={() => openDrawer('precheck')}
+                className="play l c"
+                style={cssVars({ '--x': 66, '--y': 34 })}
+                aria-label="Open interactive browser forensics workbench"
+              >
+                <svg viewBox="0 0 13 14" fill="none" aria-hidden="true">
+                  <path d="M1.4 1.3 11.6 7 1.4 12.7z" fill="#0b1526" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openDrawer('text')}
+                className="tag l c sx"
+                style={cssVars({ '--x': 131, '--y': 48.7, '--sx': 0.8973 })}
+              >
+                Inspect pixels, audio, video, and prose.
+              </button>
+            </div>
+
+            {authError && (
+              <div
+                role="alert"
+                className="l c rounded-full border border-rose-300/80 bg-white/90 px-4 py-1.5 text-xs font-medium text-rose-700 shadow-sm backdrop-blur-md"
+                style={cssVars({ '--x': 66, '--y': 98 })}
+              >
+                {authError}
               </div>
+            )}
 
-              {/* Interactive Tool Selector Buttons */}
-              <div className="flex flex-wrap gap-2">
-                {TOOL_TABS.map((tab) => {
-                  const Icon = tab.icon;
-                  const active = activeTab === tab.id;
-                  return (
-                    <motion.button
-                      key={tab.id}
-                      type="button"
-                      whileHover={{ y: -1 }}
-                      whileTap={{ scale: 0.97 }}
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        active
-                          ? 'border-blue-600 bg-blue-700 text-white dark:border-sky-400 dark:bg-sky-500 dark:text-slate-950'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-blue-300 dark:border-slate-800 dark:bg-[#11192B] dark:text-slate-200 dark:hover:border-sky-500/60'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span>{tab.label}</span>
-                    </motion.button>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => void handleAuthAction('signup')}
-                  className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-6 py-3 text-sm font-semibold text-white shadow-xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
-                >
-                  <span>{user ? 'Open Workspace' : 'Sign up'}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-
-                {user ? (
-                  <button
-                    type="button"
-                    onClick={() => void logout()}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-200 dark:hover:bg-slate-800 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
-                  >
-                    <LogOut className="h-4 w-4 text-slate-500 dark:text-slate-400" />
-                    <span>Sign out</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleAuthAction('signin')}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-5 py-3 text-sm font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700 dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-200 dark:hover:border-sky-500/60 dark:hover:text-sky-300 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
-                  >
-                    <LogIn className="h-4 w-4 text-blue-700 dark:text-sky-400" />
-                    <span>Sign in</span>
-                  </button>
-                )}
-              </div>
-
-              {authError && (
-                <p className="text-xs font-medium text-rose-700 dark:text-rose-400">{authError}</p>
-              )}
-            </motion.div>
-
-            {/* Right: Real Functional Browser Tools (No Mock Cards / No Fake Telemetry Blocks) */}
-            <motion.div
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.42, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-              className="lg:col-span-7"
+            <aside
+              className="panel l c r cursor-pointer"
+              style={cssVars({ '--x': 58, '--y': -165 })}
+              onClick={() => openDrawer(currentEngine.drawerTab)}
+              role="button"
+              tabIndex={0}
+              aria-label={`Inspect ${currentEngine.label}: ${currentEngine.title}`}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openDrawer(currentEngine.drawerTab);
+                }
+              }}
             >
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#11192B]">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-                  <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-[#0B1120]">
-                    {TOOL_TABS.map((tab) => {
-                      const Icon = tab.icon;
-                      const active = activeTab === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setActiveTab(tab.id)}
-                          className={`relative inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                            active
-                              ? 'text-white dark:text-slate-950'
-                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          {active && (
-                            <motion.span
-                              layoutId="landing-tool-pill"
-                              transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                              className="absolute inset-0 rounded-md bg-blue-700 dark:bg-sky-400"
-                            />
-                          )}
-                          <Icon className="relative z-10 h-3.5 w-3.5" />
-                          <span className="relative z-10">{tab.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                    Runs Locally in Browser
-                  </span>
-                </div>
-
-                <div className="p-5">
-                  <AnimatePresence mode="wait">
-                    {/* 1. REAL CLIENT-SIDE FILE PRE-CHECK & SHA-256 HASHER */}
-                    {activeTab === 'precheck' && (
-                      <motion.div
-                        key="precheck"
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -8 }}
-                        transition={{ duration: 0.2 }}
-                        className="space-y-4"
-                      >
-                        {!precheck ? (
-                          <label
-                            onDragOver={(e) => {
-                              e.preventDefault();
-                              setDragActive(true);
-                            }}
-                            onDragLeave={() => setDragActive(false)}
-                            onDrop={(e) => {
-                              e.preventDefault();
-                              setDragActive(false);
-                              const f = e.dataTransfer.files?.[0];
-                              if (f) void handleFilePrecheck(f);
-                            }}
-                            className={`flex min-h-[290px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
-                              dragActive
-                                ? 'border-blue-600 bg-blue-50/70 dark:border-sky-400 dark:bg-sky-500/10'
-                                : 'border-slate-300 bg-slate-50 hover:border-blue-400 dark:border-slate-700 dark:bg-[#0B1120] dark:hover:border-sky-500/60'
-                            }`}
-                          >
-                            <motion.div
-                              animate={{
-                                scale: dragActive ? 1.08 : [1, 1.04, 1],
-                                y: dragActive ? -4 : 0,
-                              }}
-                              transition={
-                                dragActive
-                                  ? { duration: 0.2 }
-                                  : { duration: 2.6, repeat: Infinity, ease: 'easeInOut' }
-                              }
-                              className="flex h-14 w-14 items-center justify-center rounded-full bg-blue-50 text-blue-700 dark:bg-sky-500/15 dark:text-sky-400"
-                            >
-                              <UploadCloud className="h-7 w-7" />
-                            </motion.div>
-
-                            <p className="mt-4 text-base font-bold text-slate-900 dark:text-slate-100">
-                              {prechecking
-                                ? 'Hashing & reading file...'
-                                : 'Drop any photo, audio, video, or text file'}
-                            </p>
-                            <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                              Instantly generates a cryptographic SHA-256 fingerprint, verifies resolution or audio duration, and previews decoded media before uploading.
-                            </p>
-
-                            <span className="mt-5 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white dark:bg-sky-500 dark:text-slate-950">
-                              Choose File from Device
-                            </span>
-                            <input
-                              type="file"
-                              accept=".jpg,.jpeg,.png,.webp,.gif,.mp3,.wav,.m4a,.ogg,.mp4,.mov,.txt,.md,.csv,.pdf,.docx"
-                              className="hidden"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) void handleFilePrecheck(f);
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
-                        ) : (
-                          <div className="space-y-4">
-                            <div className="flex items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#0B1120]">
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700 dark:bg-sky-500/15 dark:text-sky-400">
-                                  <FileCheck2 className="h-5 w-5" />
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="truncate text-sm font-bold text-slate-900 dark:text-slate-100">
-                                    {precheck.filename}
-                                  </p>
-                                  <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                                    {precheck.sizeLabel} · {precheck.mime}
-                                    {precheck.dimensions ? ` · ${precheck.dimensions}` : ''}
-                                    {precheck.durationSec ? ` · ${precheck.durationSec}s` : ''}
-                                  </p>
-                                </div>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={() => setPrecheck(null)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-300 shrink-0"
-                              >
-                                <RotateCcw className="h-3 w-3" />
-                                <span>Reset</span>
-                              </button>
-                            </div>
-
-                            {/* Real SHA-256 Digest with Copy */}
-                            <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-[#0B1120]">
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase text-slate-400">
-                                  <Fingerprint className="h-3.5 w-3.5 text-blue-700 dark:text-sky-400" />
-                                  <span>SHA-256 Integrity Digest</span>
-                                </div>
-                                <p className="mt-0.5 truncate font-mono text-xs text-slate-800 dark:text-slate-200">
-                                  {precheck.sha256}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => void handleCopyHash(precheck.sha256)}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-200 shrink-0"
-                              >
-                                {copiedHash ? (
-                                  <>
-                                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                                    <span>Copied</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="h-3 w-3" />
-                                    <span>Copy</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-
-                            {precheck.kind === 'image' && precheck.previewUrl && (
-                              <div className="overflow-hidden rounded-xl border border-slate-200 bg-[#0F172A] dark:border-slate-800">
-                                <img
-                                  src={precheck.previewUrl}
-                                  alt={precheck.filename}
-                                  className="mx-auto max-h-48 w-full object-contain"
-                                />
-                              </div>
-                            )}
-
-                            {precheck.kind === 'audio' && precheck.previewUrl && (
-                              <div className="space-y-3 rounded-xl border border-slate-800 bg-[#0F172A] p-4">
-                                {precheck.waveformPeaks && precheck.waveformPeaks.length > 0 && (
-                                  <div className="flex h-16 items-end gap-1.5">
-                                    {precheck.waveformPeaks.map((p, idx) => (
-                                      <motion.span
-                                        key={idx}
-                                        initial={{ scaleY: 0 }}
-                                        animate={{ scaleY: 1 }}
-                                        transition={{ duration: 0.25, delay: idx * 0.02 }}
-                                        style={{ height: `${p}%`, transformOrigin: 'bottom' }}
-                                        className="flex-1 rounded-t bg-sky-400"
-                                      />
-                                    ))}
-                                  </div>
-                                )}
-                                <audio src={precheck.previewUrl} controls className="w-full" />
-                              </div>
-                            )}
-
-                            {precheck.kind === 'text' && precheck.extractedPreview && (
-                              <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs dark:border-slate-800 dark:bg-[#0B1120]">
-                                <span className="text-slate-600 dark:text-slate-300">
-                                  Loaded text into the Live Stylometry tab.
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab('text')}
-                                  className="font-semibold text-blue-700 hover:underline dark:text-sky-400"
-                                >
-                                  Inspect Stylometry →
-                                </button>
-                              </div>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => void handleAuthAction('signin')}
-                              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors"
-                            >
-                              <span>
-                                {user
-                                  ? 'Open Workspace for Full Server Scan & PDF'
-                                  : 'Sign in to Run Full Forensic Scan & PDF'}
-                              </span>
-                              <ArrowRight className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        )}
-                      </motion.div>
-                    )}
-
-                    {/* 2. REAL LIVE TEXT STYLOMETRY (USING TRUTH-LENS'S ACTUAL ENGINE) */}
-                    {activeTab === 'text' && (
-                      <motion.div
-                        key="text"
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -8 }}
-                        transition={{ duration: 0.2 }}
-                        className="space-y-4"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                            Paste or type any paragraph to measure real stylometry
-                          </span>
-                          <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setLiveText(SAMPLE_AI_TEXT)}
-                              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-200"
-                            >
-                              Try Formal AI Sample
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setLiveText(SAMPLE_HUMAN_TEXT)}
-                              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-200"
-                            >
-                              Try Human Notes
-                            </button>
-                            {liveText && (
-                              <button
-                                type="button"
-                                onClick={() => setLiveText('')}
-                                className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500 hover:text-slate-900 dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-400"
-                              >
-                                Clear
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <textarea
-                          rows={4}
-                          value={liveText}
-                          onChange={(e) => setLiveText(e.target.value)}
-                          placeholder="Paste an email, article, or transcript here to compute sentence burstiness, type-token ratio, and template triggers..."
-                          className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-400"
-                        />
-
-                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 font-mono text-xs">
-                          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-[#0B1120]">
-                            <div className="text-[10px] uppercase text-slate-400">Words / Sent</div>
-                            <div className="mt-0.5 font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                              {stylometry.wordCount} / {stylometry.sentenceCount}
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-[#0B1120]">
-                            <div className="text-[10px] uppercase text-slate-400">Burstiness</div>
-                            <div className="mt-0.5 font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                              {stylometry.burstiness}
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-[#0B1120]">
-                            <div className="text-[10px] uppercase text-slate-400">Diversity (TTR)</div>
-                            <div className="mt-0.5 font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                              {stylometry.typeTokenRatio}
-                            </div>
-                          </div>
-                          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-[#0B1120]">
-                            <div className="text-[10px] uppercase text-slate-400">AI Clichés</div>
-                            <div
-                              className={`mt-0.5 font-bold tabular-nums ${
-                                stylometry.aiPhraseHits.length > 0
-                                  ? 'text-rose-700 dark:text-rose-400'
-                                  : 'text-blue-700 dark:text-sky-400'
-                              }`}
-                            >
-                              {stylometry.aiPhraseHits.length} hit(s)
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-[#0B1120] dark:text-slate-300">
-                          {renderHighlightedPhrases()}
-                        </div>
-
-                        {liveText.trim() && stylometry.isShortPassage && (
-                          <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                            Honest limit: Passages under 60 words or 3 sentences have limited statistical weight; full model review in the workspace combines stylometry with linguistic context.
-                          </p>
-                        )}
-                      </motion.div>
-                    )}
-
-                    {/* 3. REAL TWO-PHOTO SPLIT COMPARATOR (USER'S OWN PHOTOS) */}
-                    {activeTab === 'compare' && (
-                      <motion.div
-                        key="compare"
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -8 }}
-                        transition={{ duration: 0.2 }}
-                        className="space-y-4"
-                      >
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs hover:border-blue-500 dark:border-slate-700 dark:bg-[#0B1120] dark:hover:border-sky-400 transition-colors">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <ImageIcon className="h-4 w-4 text-blue-700 dark:text-sky-400 shrink-0" />
-                              <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
-                                {photoA ? photoA.name : 'Pick Photo A (Original)'}
-                              </span>
-                            </div>
-                            <span className="font-mono text-[11px] text-blue-700 dark:text-sky-400 shrink-0">
-                              Browse
-                            </span>
-                            <input
-                              type="file"
-                              accept=".jpg,.jpeg,.png,.webp"
-                              className="hidden"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) handleCompareUpload('a', f);
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
-
-                          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 py-2.5 text-xs hover:border-blue-500 dark:border-slate-700 dark:bg-[#0B1120] dark:hover:border-sky-400 transition-colors">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <ImageIcon className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                              <span className="truncate font-semibold text-slate-800 dark:text-slate-100">
-                                {photoB ? photoB.name : 'Pick Photo B (Suspect)'}
-                              </span>
-                            </div>
-                            <span className="font-mono text-[11px] text-blue-700 dark:text-sky-400 shrink-0">
-                              Browse
-                            </span>
-                            <input
-                              type="file"
-                              accept=".jpg,.jpeg,.png,.webp"
-                              className="hidden"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) handleCompareUpload('b', f);
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
-                        </div>
-
-                        {photoA && photoB ? (
-                          <div className="space-y-3">
-                            <div
-                              ref={splitBoxRef}
-                              onPointerDown={(e) => {
-                                setDraggingSplit(true);
-                                updateSplitFromPointer(e.clientX);
-                              }}
-                              onPointerMove={(e) => {
-                                if (draggingSplit) updateSplitFromPointer(e.clientX);
-                              }}
-                              onPointerUp={() => setDraggingSplit(false)}
-                              onPointerLeave={() => setDraggingSplit(false)}
-                              className="relative aspect-[16/9] overflow-hidden rounded-xl border border-slate-800 bg-[#0F172A] cursor-ew-resize select-none touch-none"
-                            >
-                              <img
-                                src={photoB.url}
-                                alt={photoB.name}
-                                className="h-full w-full object-contain pointer-events-none"
-                              />
-                              <div
-                                className="absolute inset-0 overflow-hidden pointer-events-none"
-                                style={{ clipPath: `inset(0 ${100 - splitPos}% 0 0)` }}
-                              >
-                                <img
-                                  src={photoA.url}
-                                  alt={photoA.name}
-                                  className="h-full w-full object-contain"
-                                />
-                              </div>
-
-                              <div
-                                className="pointer-events-none absolute inset-y-0 w-0.5 bg-sky-400"
-                                style={{ left: `${splitPos}%` }}
-                              >
-                                <motion.div
-                                  animate={{ scale: draggingSplit ? 1.15 : 1 }}
-                                  className="absolute top-1/2 -left-4 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-sky-300 bg-slate-950/90 text-sky-300 shadow-lg"
-                                >
-                                  <ArrowLeftRight className="h-3.5 w-3.5" />
-                                </motion.div>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
-                              <span className="whitespace-nowrap">Drag image or slider</span>
-                              <input
-                                type="range"
-                                min={5}
-                                max={95}
-                                value={splitPos}
-                                onChange={(e) => setSplitPos(Number(e.target.value))}
-                                className="w-full accent-blue-700 dark:accent-sky-400"
-                              />
-                              <span className="font-mono font-semibold tabular-nums whitespace-nowrap">
-                                {splitPos}%
-                              </span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex min-h-[210px] flex-col items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-6 text-center dark:border-slate-800 dark:bg-[#0B1120]">
-                            <Columns2 className="h-7 w-7 text-blue-700 dark:text-sky-400" />
-                            <p className="mt-2.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                              Select two local photos above to compare them side-by-side
-                            </p>
-                            <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
-                              Once selected, drag the interactive split divider across both images directly in your browser.
-                            </p>
-                          </div>
-                        )}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
+              <span className="p-title sx" style={cssVars({ '--sx': 0.8707 })}>
+                {currentEngine.title}
+              </span>
+              <span className="dot" aria-hidden="true" />
+              <span className="shield" aria-hidden="true">
+                <svg viewBox="0 0 30 39" fill="none" aria-hidden="true">
+                  <path
+                    d="M15 1.2 1.6 6.6v13.1c0 6.6 5.1 12.6 13.4 17.9 8.3-5.3 13.4-11.3 13.4-17.9V6.6z"
+                    stroke="#101c33"
+                    strokeWidth="2"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M2.1 18.9c4.6-1.1 8.9-1.6 12.9-1.6s8.3.5 12.9 1.6"
+                    stroke="#101c33"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </span>
+              <p className="p-sub sx" style={cssVars({ '--sx': 0.8899 })}>
+                {currentEngine.lines[0]}
+                <br />
+                {currentEngine.lines[1]}
+                <br />
+                {currentEngine.lines[2]}
+              </p>
+              <div className="scale" onClick={(e) => e.stopPropagation()}>
+                {PANEL_ENGINES.map((eng, idx) => (
+                  <button
+                    key={eng.id}
+                    type="button"
+                    data-active={idx === activeEngineIdx ? 'true' : undefined}
+                    onClick={() => {
+                      setManualEnginePick(true);
+                      setActiveEngineIdx(idx);
+                    }}
+                  >
+                    {eng.label}
+                  </button>
+                ))}
               </div>
-            </motion.div>
-          </section>
-        </main>
-
-        <footer className="border-t border-slate-200 bg-white py-4 dark:border-slate-800 dark:bg-[#0B1120]">
-          <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4 px-6 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-semibold text-slate-700 dark:text-slate-200">
-              TruthLens · Multimodal Digital Forensics
-            </span>
-            <span>Client-side SHA-256 pre-checks · Full server forensics &amp; PDF export in workspace</span>
+              <div className="track">
+                <i style={cssVars({ '--prog': currentEngine.prog })} />
+              </div>
+            </aside>
           </div>
-        </footer>
-        <AuthModal
-          isOpen={authModalMode !== null}
-          initialMode={authModalMode ?? 'signin'}
-          onClose={() => {
-            setAuthModalMode(null);
-            onCloseAuthModal?.();
-          }}
-          onAuthenticated={() => {
-            setAuthModalMode(null);
-            onEnterWorkspace();
-          }}
-        />
+
+          {/* Bottom Stats + Meet Pill Row */}
+          <div className="row">
+            <div className="stats">
+              <div className="stat">
+                <span className="num l b sx" style={cssVars({ '--x': 64, '--y': 60.4, '--sx': 1 })}>
+                  04
+                </span>
+                <span
+                  className="lbl l b sx"
+                  style={cssVars({ '--x': 202, '--y': 73.2, '--sx': 0.9634 })}
+                >
+                  Forensic
+                  <br />
+                  Modalities
+                  <br />
+                  Analyzed
+                </span>
+              </div>
+
+              <span className="slash l b" style={cssVars({ '--x': 342, '--y': 76 })} />
+
+              <div className="stat">
+                <span
+                  className="num l b sx"
+                  style={cssVars({ '--x': 396, '--y': 60.4, '--sx': 0.9858 })}
+                >
+                  256
+                </span>
+                <span
+                  className="lbl l b sx"
+                  style={cssVars({ '--x': 592, '--y': 96.7, '--sx': 0.9209 })}
+                >
+                  SHA-256 Bit
+                  <br />
+                  Custody Hash
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleAuthAction('signin')}
+              className="meet l b r"
+              style={cssVars({ '--x': 59, '--y': 66 })}
+            >
+              <span className="thumb">
+                <img
+                  alt=""
+                  style={{ objectPosition: '60% 50%' }}
+                  src={HERO_POSTER_URL}
+                />
+              </span>
+              <b>{user ? 'Enter Lab' : 'Meet TruthLens'}</b>
+              <span className="knob">
+                <ChevronSvg />
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Interactive Browser Workbench & Product Drawer */}
+      <LandingWorkbenchDrawer
+        isOpen={drawerOpen}
+        activeTab={drawerTab}
+        onSelectTab={setDrawerTab}
+        onClose={() => setDrawerOpen(false)}
+        isAuthenticated={Boolean(user)}
+        onAuthAction={(mode) => {
+          setDrawerOpen(false);
+          void handleAuthAction(mode);
+        }}
+        onLogout={() => {
+          setDrawerOpen(false);
+          void logout();
+        }}
+      />
+
+      {/* Real Supabase Email / Password + Google OAuth Modal */}
+      <AuthModal
+        isOpen={authModalMode !== null}
+        initialMode={authModalMode ?? 'signin'}
+        onClose={() => {
+          setAuthModalMode(null);
+          onCloseAuthModal?.();
+        }}
+        onAuthenticated={() => {
+          setAuthModalMode(null);
+          onEnterWorkspace();
+        }}
+      />
       </div>
     </MotionConfig>
   );

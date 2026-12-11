@@ -1,54 +1,27 @@
-import { Check, Cpu, Loader2, Moon, Sun } from 'lucide-react';
+import { Check, Loader2, Moon, Sun } from 'lucide-react';
+import { motion } from 'motion/react';
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { apiFetch } from '../../lib/api';
 
-interface ModalityEngineStatus {
-  modality: 'image' | 'video' | 'text' | 'audio';
-  activeContentPipeline: string[];
-  optionalProvenancePipeline: string[];
-  localTrainedWeights: {
-    expectedModels: string[];
-    weightsPresent: boolean;
-    status: string;
-  };
-  benchmarkDatasets: {
-    expectedDatasets: string[];
-    datasetsPresent: boolean;
-    status: string;
-  };
-}
-
-interface DetectionSystemStatus {
-  geminiConfigured: boolean;
-  ffmpegAvailable: boolean;
-  modalities: ModalityEngineStatus[];
-}
-
 export function SettingsView() {
   const { user, dbUser, refreshProfile } = useAuth();
   const { theme, setTheme } = useTheme();
   const [displayName, setDisplayName] = useState(dbUser?.displayName || '');
+  const [includeNotesInExports, setIncludeNotesInExports] = useState(
+    dbUser?.includeLimitationsInExports ?? true
+  );
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [modelStatus, setModelStatus] = useState<DetectionSystemStatus | null>(null);
 
   useEffect(() => {
-    if (!user) return;
-    let active = true;
-    apiFetch<DetectionSystemStatus>(user, '/api/models/status')
-      .then((res) => {
-        if (active) setModelStatus(res);
-      })
-      .catch(() => {
-        /* non-blocking status read */
-      });
-    return () => {
-      active = false;
-    };
-  }, [user]);
+    if (dbUser) {
+      setDisplayName(dbUser.displayName || '');
+      setIncludeNotesInExports(dbUser.includeLimitationsInExports ?? true);
+    }
+  }, [dbUser]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,7 +34,7 @@ export function SettingsView() {
         method: 'PATCH',
         body: JSON.stringify({
           displayName,
-          includeLimitationsInExports: true,
+          includeLimitationsInExports: includeNotesInExports,
         }),
       });
       await refreshProfile();
@@ -74,192 +47,144 @@ export function SettingsView() {
   };
 
   return (
-    <div className="max-w-4xl space-y-6">
+    <div className="max-w-2xl space-y-6">
       <div>
-        <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-sky-400">
-          Workspace Configuration
-        </p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-          Engine &amp; Settings
+        <h1 className="text-[28px] font-bold tracking-tight text-[#020C21] dark:text-slate-50">
+          Settings
         </h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Manage your analyst profile, interface theme, and active forensic detection pipelines.
+        <p className="mt-1 text-[15px] text-[#4D5B77] dark:text-slate-400">
+          Customize your workspace appearance, display name, and PDF report preferences.
         </p>
       </div>
 
       {/* Appearance Theme Switcher */}
-      <div className="max-w-xl rounded-xl border border-slate-200 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-[#11192B]">
-        <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Appearance</h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Choose between the crisp light clinical canvas or dark forensic mode across the entire app.
+      <div className="tl-card p-6">
+        <h2 className="text-lg font-bold text-[#020C21] dark:text-slate-100">Appearance</h2>
+        <p className="mt-1 text-sm text-[#4D5B77] dark:text-slate-400">
+          Switch between Studio Light and Midnight Navy mode.
         </p>
-        <div className="mt-4 grid grid-cols-2 gap-3">
-          <button
+        <div className="mt-4 grid grid-cols-2 gap-3.5">
+          <motion.button
             type="button"
+            whileHover={{ y: -1.5 }}
+            whileTap={{ scale: 0.96 }}
             onClick={() => setTheme('light')}
-            className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-xs font-semibold transition-colors ${
+            className={`flex items-center justify-center gap-2 rounded-full border px-4 py-3 text-sm font-semibold transition-all ${
               theme === 'light'
-                ? 'border-blue-600 bg-blue-50 text-blue-800'
-                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-white dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300 dark:hover:bg-slate-800'
+                ? 'border-[#4A78B0]/40 bg-[#0F1B31] text-white shadow-[0_8px_20px_rgba(15,27,49,0.2)]'
+                : 'border-[#020C21]/12 bg-[#E6EDF6]/65 text-[#4D5B77] hover:bg-white dark:border-white/12 dark:bg-[#081022] dark:text-slate-300 dark:hover:bg-white/5'
             }`}
           >
-            <Sun className="h-4 w-4 text-amber-500" />
-            <span>Light Mode</span>
-          </button>
-          <button
+            <Sun className="h-4.5 w-4.5 text-amber-400" />
+            <span>Studio Light</span>
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ y: -1.5 }}
+            whileTap={{ scale: 0.96 }}
             onClick={() => setTheme('dark')}
-            className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-xs font-semibold transition-colors ${
+            className={`flex items-center justify-center gap-2 rounded-full border px-4 py-3 text-sm font-semibold transition-all ${
               theme === 'dark'
-                ? 'border-sky-400 bg-sky-500/15 text-sky-300'
-                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-white dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300 dark:hover:bg-slate-800'
+                ? 'border-[#5F88B4]/50 bg-[#5F88B4] text-white shadow-[0_8px_20px_rgba(95,136,180,0.28)]'
+                : 'border-[#020C21]/12 bg-[#E6EDF6]/65 text-[#4D5B77] hover:bg-white dark:border-white/12 dark:bg-[#081022] dark:text-slate-300 dark:hover:bg-white/5'
             }`}
           >
-            <Moon className="h-4 w-4 text-blue-700 dark:text-sky-400" />
-            <span>Dark Mode</span>
-          </button>
+            <Moon className="h-4.5 w-4.5 text-[#4A78B0] dark:text-white" />
+            <span>Midnight Navy</span>
+          </motion.button>
         </div>
       </div>
 
-      <form onSubmit={handleSave} className="max-w-xl space-y-6">
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-[#11192B] space-y-5">
+      <form onSubmit={handleSave} className="space-y-6">
+        <div className="tl-card p-6 space-y-5">
           <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              Analyst Profile
+            <h2 className="text-lg font-bold text-[#020C21] dark:text-slate-100">
+              Account &amp; Report Preferences
             </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Your name appears in your workspace and on exported certified PDF reports.
+            <p className="mt-1 text-sm text-[#4D5B77] dark:text-slate-400">
+              Your name appears in the workspace and on downloaded PDF reports.
             </p>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label className="block text-sm font-semibold text-[#020C21] dark:text-slate-300">
               Email Address
             </label>
             <input
               type="text"
               disabled
               value={dbUser?.email || user?.email || ''}
-              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-100 px-3.5 py-2 text-sm text-slate-500 dark:border-slate-800 dark:bg-[#0B1120]/60 dark:text-slate-400"
+              className="mt-2 w-full rounded-xl border border-[#020C21]/10 bg-[#E6EDF6]/80 px-4 py-2.5 text-[15px] text-[#59627E] dark:border-white/10 dark:bg-[#081022]/80 dark:text-slate-400"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Display Name
+            <label className="block text-sm font-semibold text-[#020C21] dark:text-slate-300">
+              Your Name
             </label>
             <input
               type="text"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Your full name"
-              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:focus:border-sky-500"
+              placeholder="Enter your name"
+              className="mt-2 w-full rounded-xl border border-[#020C21]/12 bg-[#E6EDF6]/65 px-4 py-2.5 text-[15px] text-[#020C21] focus:border-[#4A78B0] focus:bg-white focus:outline-none dark:border-white/12 dark:bg-[#081022] dark:text-slate-100 dark:focus:border-[#7EB2EB]"
             />
           </div>
 
+          <div className="flex items-center justify-between gap-4 rounded-2xl border border-[#020C21]/10 bg-[#E6EDF6]/60 px-4 py-3.5 dark:border-white/10 dark:bg-[#081022]">
+            <div>
+              <p className="text-sm font-semibold text-[#020C21] dark:text-slate-100">
+                Include context notes in PDF reports
+              </p>
+              <p className="mt-0.5 text-[13px] text-[#59627E] dark:text-slate-400">
+                Adds helpful reminders about what each check can and cannot prove.
+              </p>
+            </div>
+            <motion.button
+              type="button"
+              role="switch"
+              whileTap={{ scale: 0.92 }}
+              aria-checked={includeNotesInExports}
+              onClick={() => setIncludeNotesInExports((v) => !v)}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                includeNotesInExports
+                  ? 'bg-[#0F1B31] dark:bg-[#5F88B4]'
+                  : 'bg-[#020C21]/20 dark:bg-white/20'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                  includeNotesInExports ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </motion.button>
+          </div>
+
           {errorMsg && (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
+            <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 text-sm text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
               {errorMsg}
             </div>
           )}
 
           {savedBanner && (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200">
-              <Check className="h-4 w-4" />
-              <span>Profile saved.</span>
+            <div className="flex items-center gap-2 rounded-xl border border-[#4A78B0]/30 bg-[#4A78B0]/12 p-3.5 text-sm text-[#1D4E89] dark:border-[#5F88B4]/40 dark:bg-[#5F88B4]/15 dark:text-[#89B8EA]">
+              <Check className="h-4.5 w-4.5" />
+              <span>Preferences saved.</span>
             </div>
           )}
 
-          <button
+          <motion.button
             type="submit"
+            whileHover={{ y: -1.5 }}
+            whileTap={{ scale: 0.96 }}
             disabled={saving}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-full bg-[#0F1B31] px-6 py-3 text-[15px] font-semibold text-white shadow-[0_10px_24px_rgba(15,27,49,0.22)] hover:bg-[#1A2B45] dark:bg-[#5F88B4] dark:text-white dark:hover:bg-[#729BC7] transition-colors disabled:opacity-60"
           >
-            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            <span>Save Profile</span>
-          </button>
+            {saving && <Loader2 className="h-4.5 w-4.5 animate-spin" />}
+            <span>Save Changes</span>
+          </motion.button>
         </div>
       </form>
-
-      {modelStatus && (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-2xs dark:border-slate-800 dark:bg-[#11192B] space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-slate-100">
-                <Cpu className="h-4 w-4 text-blue-700 dark:text-sky-400" />
-                <span>Detection Engines &amp; Model Status</span>
-              </h2>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Content-based signal analyzers run primary detection; EXIF, C2PA, and watermarks are checked as advisory context only.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 font-mono text-[11px]">
-              <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-slate-700 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-300">
-                FFmpeg: {modelStatus.ffmpegAvailable ? 'Ready' : 'Browser fallback'}
-              </span>
-              <span
-                className={`rounded-md border px-2.5 py-1 ${
-                  modelStatus.geminiConfigured
-                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300'
-                    : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300'
-                }`}
-              >
-                Multimodal AI: {modelStatus.geminiConfigured ? 'Ready' : 'Unavailable'}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {modelStatus.modalities.map((m) => (
-              <div
-                key={m.modality}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-[#0B1120] space-y-2.5 text-xs"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-bold uppercase tracking-wider text-blue-700 dark:text-sky-400">
-                    {m.modality}
-                  </span>
-                  <span
-                    className={`font-mono text-[11px] font-medium ${
-                      m.localTrainedWeights.weightsPresent
-                        ? 'text-emerald-700 dark:text-emerald-300'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {m.localTrainedWeights.weightsPresent
-                      ? 'Local Weights Mounted'
-                      : 'Signal + AI Active'}
-                  </span>
-                </div>
-                <div>
-                  <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                    Active Content Checks
-                  </p>
-                  <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                    {m.activeContentPipeline.map((p, i) => (
-                      <li key={i}>• {p}</li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="border-t border-slate-200 pt-2 text-[11px] text-slate-500 dark:border-slate-800/80">
-                  <p>
-                    <span className="font-medium text-slate-700 dark:text-slate-400">
-                      External Weights ({m.localTrainedWeights.expectedModels.join(', ')}):{' '}
-                    </span>
-                    {m.localTrainedWeights.status}
-                  </p>
-                  <p className="mt-0.5">
-                    <span className="font-medium text-slate-700 dark:text-slate-400">
-                      Eval Datasets ({m.benchmarkDatasets.expectedDatasets.join(', ')}):{' '}
-                    </span>
-                    {m.benchmarkDatasets.status}
-                  </p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

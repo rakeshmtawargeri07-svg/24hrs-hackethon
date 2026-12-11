@@ -65,7 +65,7 @@ function ProtectedWorkspace({
 
   if (checkingSession) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-sm font-medium text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+      <div className="flex min-h-screen items-center justify-center bg-[#E6EDF6] text-sm font-medium text-[#4D5B77] dark:bg-[#060D1E] dark:text-slate-300">
         Verifying session...
       </div>
     );
@@ -179,7 +179,7 @@ function TruthLensRoot() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC] text-sm font-medium text-slate-500 dark:bg-[#0B1120] dark:text-slate-400">
+      <div className="flex min-h-screen items-center justify-center bg-[#E6EDF6] text-sm font-medium text-[#4D5B77] dark:bg-[#060D1E] dark:text-slate-300">
         Loading TruthLens...
       </div>
     );

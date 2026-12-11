@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  ChevronDown,
   Columns2,
   Eye,
   Layers,
@@ -7,7 +8,8 @@ import {
   Trash2,
   UploadCloud,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, ensureServerReady } from '../../lib/api';
 import { EvidenceItem, ImageComparisonResult } from '../../types/forensics';
@@ -47,7 +49,11 @@ export function CompareImagesView({
   const [result, setResult] = useState<ImageComparisonResult | null>(null);
   const [inspectMode, setInspectMode] = useState<'side-by-side' | 'slider' | 'diff'>('side-by-side');
   const [sliderPos, setSliderPos] = useState(50);
+  const [isDraggingSlider, setIsDraggingSlider] = useState(false);
+  const [zoom, setZoom] = useState<'fit' | 1.5 | 2>('fit');
   const [activeDiffIdx, setActiveDiffIdx] = useState<number | null>(null);
+  const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
+  const sliderContainerRef = useRef<HTMLDivElement | null>(null);
 
   const uniquePreviousImages = useMemo(() => {
     const seen = new Set<string>();
@@ -137,25 +143,25 @@ export function CompareImagesView({
     e.preventDefault();
     if (!user) return;
     if ((!realSlot.file && !realSlot.existingId) || (!suspSlot.file && !suspSlot.existingId)) {
-      setErrorMsg('Please select both a Real Reference photo and a Suspicious photo to compare.');
+      setErrorMsg('Please select both an Original Photo and a Photo to Check.');
       return;
     }
 
     setErrorMsg(null);
     setSubmitting(true);
-    setProgressStage('Connecting to analysis server...');
+    setProgressStage('Preparing comparison...');
     setActiveDiffIdx(null);
 
     try {
       const readiness = await ensureServerReady(12_000);
       if (readiness === 'auth_redirect') {
         throw new Error(
-          'Your preview session expired. Please click the Reload icon (↻) at the top of the preview bar, then try again.'
+          'Your preview session expired. Please click Reload at the top of the preview bar, then try again.'
         );
       }
       if (readiness === 'timeout') {
         throw new Error(
-          'Analysis server is still waking up. Please wait a moment and click Compare Photos again.'
+          'Server is still waking up. Please wait a moment and click Compare Photos again.'
         );
       }
 
@@ -176,7 +182,7 @@ export function CompareImagesView({
         formData.append('notes', notes.trim());
       }
 
-      setProgressStage('Comparing pixel noise, 2D-FFT spectrum, and visual details...');
+      setProgressStage('Comparing visual details and edits...');
       const res = await apiFetch<{ comparison: ImageComparisonResult }>(
         user,
         '/api/images/compare',
@@ -187,7 +193,7 @@ export function CompareImagesView({
       );
 
       setResult(res.comparison);
-      setInspectMode('side-by-side');
+      setInspectMode('slider');
     } catch (err: any) {
       setErrorMsg(err?.message || 'Comparison failed. Please retry with valid image files.');
     } finally {
@@ -196,23 +202,32 @@ export function CompareImagesView({
     }
   };
 
+  const updateSliderFromPointer = (clientX: number) => {
+    const el = sliderContainerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const pct = ((clientX - rect.left) / rect.width) * 100;
+    setSliderPos(Math.round(Math.max(0, Math.min(100, pct))));
+  };
+
   const verdictStyles = (verdict: ImageComparisonResult['verdict']) => {
     if (verdict === 'AI-GENERATED' || verdict === 'MANIPULATED / EDITED') {
       return {
-        border: 'border-rose-200 bg-rose-50/70 dark:border-rose-500/30 dark:bg-rose-500/10',
+        border: 'border-rose-200 bg-rose-50/75 dark:border-rose-500/30 dark:bg-rose-500/10',
         text: 'text-rose-700 dark:text-rose-300',
         bar: 'bg-rose-600 dark:bg-rose-500',
       };
     }
     if (verdict === 'REAL / AUTHENTIC') {
       return {
-        border: 'border-blue-200 bg-blue-50/60 dark:border-sky-500/30 dark:bg-sky-500/10',
-        text: 'text-blue-700 dark:text-sky-300',
-        bar: 'bg-blue-700 dark:bg-sky-400',
+        border: 'border-[#4A78B0]/35 bg-[#4A78B0]/12 dark:border-[#5F88B4]/40 dark:bg-[#5F88B4]/15',
+        text: 'text-[#1D4E89] dark:text-[#89B8EA]',
+        bar: 'bg-[#0F1B31] dark:bg-[#5F88B4]',
       };
     }
     return {
-      border: 'border-amber-200 bg-amber-50/60 dark:border-amber-500/30 dark:bg-amber-500/10',
+      border: 'border-amber-200 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-500/10',
       text: 'text-amber-800 dark:text-amber-300',
       bar: 'bg-amber-500 dark:bg-amber-400',
     };
@@ -221,7 +236,6 @@ export function CompareImagesView({
   const renderUploadSlot = (
     target: 'real' | 'suspicious',
     slot: SlotSelection,
-    stepNum: string,
     stepTitle: string,
     subtitle: string
   ) => {
@@ -229,47 +243,48 @@ export function CompareImagesView({
     const hasFile = Boolean(slot.previewUrl);
 
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4 dark:border-slate-800 dark:bg-[#11192B]">
+      <div className="tl-card p-6 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-blue-50 font-mono text-xs font-bold text-blue-700 dark:bg-sky-500/15 dark:text-sky-400">
-                {stepNum}
-              </span>
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-                {stepTitle}
-              </h3>
-            </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+            <h3 className="text-lg font-bold text-[#020C21] dark:text-slate-100">
+              {stepTitle}
+            </h3>
+            <p className="mt-1 text-sm text-[#4D5B77] dark:text-slate-400">{subtitle}</p>
           </div>
           {hasFile && (
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => clearSlot(target)}
-              className="rounded-md border border-slate-200 p-1.5 text-slate-400 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:hover:border-rose-500/40 dark:hover:bg-rose-500/10 dark:hover:text-rose-400 transition-colors"
+              className="rounded-lg border border-[#020C21]/12 p-2 text-[#59627E] hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-white/15 dark:hover:border-rose-500/40 dark:hover:bg-rose-500/10 dark:hover:text-rose-400 transition-colors"
               aria-label={`Remove ${stepTitle}`}
             >
               <Trash2 className="h-4 w-4" />
-            </button>
+            </motion.button>
           )}
         </div>
 
         {hasFile && slot.previewUrl ? (
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-[#0F172A] dark:border-slate-700">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="overflow-hidden rounded-xl border border-white/80 bg-[#070E1F] dark:border-white/15"
+          >
             <img
               src={slot.previewUrl}
               alt={slot.file?.name || slot.existingName || stepTitle}
               className="mx-auto h-64 w-full object-contain"
             />
-            <div className="flex items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#0B1120]">
-              <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+            <div className="flex items-center justify-between gap-3 border-t border-[#020C21]/10 bg-[#E6EDF6]/90 px-4 py-2.5 text-sm dark:border-white/10 dark:bg-[#081022]">
+              <span className="truncate font-semibold text-[#020C21] dark:text-slate-100">
                 {slot.file?.name || slot.existingName}
               </span>
-              <span className="shrink-0 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <span className="shrink-0 font-mono text-xs tabular-nums text-[#59627E] dark:text-slate-400">
                 {slot.file ? `${(slot.file.size / 1024).toFixed(1)} KB` : 'Saved photo'}
               </span>
             </div>
-          </div>
+          </motion.div>
         ) : (
           <label
             onDragOver={(e) => {
@@ -283,26 +298,26 @@ export function CompareImagesView({
               const f = e.dataTransfer.files?.[0];
               if (f) void setFileForSlot(target, f);
             }}
-            className={`flex h-64 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
+            className={`flex h-64 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-all ${
               dragTarget === target
-                ? 'border-blue-600 bg-blue-50/70 dark:border-sky-400 dark:bg-sky-500/10'
-                : 'border-slate-300 bg-slate-50/70 hover:border-blue-400 hover:bg-blue-50/30 dark:border-slate-700 dark:bg-[#0B1120] dark:hover:border-sky-500/60'
+                ? 'scale-[1.01] border-[#4A78B0] bg-[#4A78B0]/12 dark:border-[#7EB2EB] dark:bg-[#5F88B4]/15'
+                : 'border-[#020C21]/18 bg-[#E6EDF6]/55 hover:border-[#4A78B0]/60 hover:bg-[#E6EDF6]/90 dark:border-white/15 dark:bg-[#081022] dark:hover:border-[#7EB2EB]/50'
             }`}
           >
             <div
-              className={`flex h-11 w-11 items-center justify-center rounded-full ${
+              className={`flex h-12 w-12 items-center justify-center rounded-full ${
                 isReal
-                  ? 'bg-blue-50 text-blue-700 dark:bg-sky-500/15 dark:text-sky-400'
+                  ? 'bg-[#4A78B0]/14 text-[#1D4E89] dark:bg-[#5F88B4]/20 dark:text-[#89B8EA]'
                   : 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400'
               }`}
             >
-              <UploadCloud className="h-5 w-5" />
+              <UploadCloud className="h-6 w-6" />
             </div>
-            <p className="mt-3 text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {isReal ? 'Drop your Real Reference photo here' : 'Drop the Suspicious photo here'}
+            <p className="mt-3.5 text-base font-semibold text-[#020C21] dark:text-slate-100">
+              {isReal ? 'Drop your Original photo here' : 'Drop the Photo to Check here'}
             </p>
-            <p className="mt-1 font-mono text-xs text-slate-500 dark:text-slate-400">
-              JPG, PNG, or WEBP · Max 60 MB
+            <p className="mt-1 text-sm text-[#4D5B77] dark:text-slate-400">
+              JPG, PNG, or WEBP · Up to 60 MB
             </p>
             <input
               type="file"
@@ -319,18 +334,18 @@ export function CompareImagesView({
 
         {uniquePreviousImages.length > 0 && (
           <div>
-            <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Or reuse a previously checked photo
+            <label className="block text-xs font-semibold text-[#59627E] dark:text-slate-400">
+              Or pick a photo you checked earlier
             </label>
             <select
               value={slot.existingId ? String(slot.existingId) : ''}
               onChange={(e) => selectExistingForSlot(target, e.target.value)}
-              className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:focus:border-sky-500"
+              className="mt-1.5 w-full rounded-xl border border-[#020C21]/12 bg-[#E6EDF6]/60 px-3.5 py-2.5 text-sm text-[#020C21] focus:border-[#4A78B0] focus:bg-white focus:outline-none dark:border-white/12 dark:bg-[#081022] dark:text-slate-100 dark:focus:border-[#7EB2EB]"
             >
-              <option value="">Select a saved photo...</option>
+              <option value="">Choose saved photo...</option>
               {uniquePreviousImages.map((img) => (
                 <option key={img.id} value={img.id}>
-                  #{img.id} — {img.filename}
+                  {img.filename}
                 </option>
               ))}
             </select>
@@ -340,18 +355,23 @@ export function CompareImagesView({
     );
   };
 
+  const zoomStyle =
+    zoom === 'fit'
+      ? undefined
+      : {
+          transform: `scale(${zoom})`,
+          transformOrigin: 'center center',
+        };
+
   return (
     <div className="space-y-6">
-      <form onSubmit={handleCompare} className="space-y-5">
+      <form onSubmit={handleCompare} className="space-y-6">
         <div>
-          <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-sky-400">
-            Dual Reference Verification
-          </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-            Compare Real vs. Suspicious Photo
+          <h1 className="text-[28px] font-bold tracking-tight text-[#020C21] dark:text-slate-50">
+            Compare Two Photos
           </h1>
-          <p className="mt-1 max-w-3xl text-sm text-slate-500 dark:text-slate-400">
-            Upload a genuine reference photo alongside a suspicious photo to check for AI generation, face swaps, or localized edits using pixel noise, frequency spectrum, and visual inspection.
+          <p className="mt-1.5 max-w-2xl text-[15px] text-[#4D5B77] dark:text-slate-400">
+            Put an original photo side-by-side with another version to spot subtle edits, face swaps, or AI changes.
           </p>
         </div>
 
@@ -359,44 +379,44 @@ export function CompareImagesView({
           {renderUploadSlot(
             'real',
             realSlot,
-            '01',
-            'Real Reference Photo',
-            'A verified camera photo or original image to use as the baseline.'
+            'Original Photo',
+            'The trusted camera photo or starting version.'
           )}
           {renderUploadSlot(
             'suspicious',
             suspSlot,
-            '02',
-            'Suspicious Photo',
-            'The image you want to verify against AI generation or manipulation.'
+            'Photo to Check',
+            'The version you want to compare for edits or AI.'
           )}
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#11192B]">
+        <div className="tl-card p-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
             <div className="flex-1">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                What would you like to double-check? (Optional)
+              <label className="block text-sm font-semibold text-[#020C21] dark:text-slate-200">
+                Focus on anything specific? (Optional)
               </label>
               <input
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="e.g., Check whether the face, background, or lighting was AI-generated or edited..."
-                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-500"
+                placeholder="e.g., Check if the face, sky, or text in the background was changed..."
+                className="mt-1.5 w-full rounded-xl border border-[#020C21]/12 bg-[#E6EDF6]/60 px-4 py-2.5 text-[15px] text-[#020C21] placeholder-[#59627E] focus:border-[#4A78B0] focus:bg-white focus:outline-none dark:border-white/12 dark:bg-[#081022] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-[#7EB2EB]"
               />
             </div>
 
-            <button
+            <motion.button
               type="submit"
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.95 }}
               disabled={submitting}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-6 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors disabled:opacity-60 shrink-0"
+              className="inline-flex items-center justify-center gap-2 rounded-full bg-[#0F1B31] px-7 py-3 text-[15px] font-semibold text-white shadow-[0_8px_20px_rgba(15,27,49,0.22)] hover:bg-[#1A2B45] dark:bg-[#5F88B4] dark:text-white dark:hover:bg-[#729BC7] transition-colors disabled:opacity-60 shrink-0"
             >
               {submitting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>
-                    {progressStage || 'Comparing photos...'} ({elapsedSec}s)
+                    {progressStage || 'Comparing...'} ({elapsedSec}s)
                   </span>
                 </>
               ) : (
@@ -405,11 +425,11 @@ export function CompareImagesView({
                   <span>Compare Photos</span>
                 </>
               )}
-            </button>
+            </motion.button>
           </div>
 
           {errorMsg && (
-            <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50/85 p-3.5 text-sm text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
               {errorMsg}
             </div>
           )}
@@ -417,39 +437,43 @@ export function CompareImagesView({
       </form>
 
       {result && (
-        <div className="space-y-6">
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="space-y-6"
+        >
           {/* Verdict & Probability Summary */}
           {(() => {
             const st = verdictStyles(result.verdict);
             const prob = result.suspiciousAiProbability;
             return (
-              <div className={`rounded-xl border p-5 space-y-4 ${st.border}`}>
+              <div className={`rounded-[22px] border backdrop-blur-xl p-6 space-y-4 shadow-[0_10px_30px_rgba(24,46,84,0.08)] ${st.border}`}>
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
-                    <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Suspicious Photo Assessment
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#59627E] dark:text-slate-400">
+                      Comparison Result
                     </p>
-                    <h2 className={`mt-0.5 text-xl font-bold tracking-tight ${st.text}`}>
+                    <h2 className={`mt-1 text-2xl font-bold tracking-tight ${st.text}`}>
                       {result.verdict}
                     </h2>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-6 text-xs">
+                  <div className="flex flex-wrap items-center gap-6 text-sm">
                     <div>
-                      <span className="text-slate-500 dark:text-slate-400">AI Probability</span>
-                      <p className="font-mono text-base font-bold tabular-nums text-slate-900 dark:text-slate-50">
+                      <span className="text-[#59627E] dark:text-slate-400">AI Likelihood</span>
+                      <p className="font-mono text-lg font-bold tabular-nums text-[#020C21] dark:text-slate-50">
                         {prob !== null ? `${prob}%` : 'Unavailable'}
                       </p>
                     </div>
                     <div>
-                      <span className="text-slate-500 dark:text-slate-400">Confidence</span>
-                      <p className="font-mono text-base font-bold tabular-nums text-slate-900 dark:text-slate-50">
+                      <span className="text-[#59627E] dark:text-slate-400">Confidence</span>
+                      <p className="font-mono text-lg font-bold tabular-nums text-[#020C21] dark:text-slate-50">
                         {result.confidence}%
                       </p>
                     </div>
                     <div>
-                      <span className="text-slate-500 dark:text-slate-400">Pixel Similarity</span>
-                      <p className="font-mono text-base font-bold tabular-nums text-slate-900 dark:text-slate-50">
+                      <span className="text-[#59627E] dark:text-slate-400">Visual Match</span>
+                      <p className="font-mono text-lg font-bold tabular-nums text-[#020C21] dark:text-slate-50">
                         {result.pixelSimilarityPct}%
                       </p>
                     </div>
@@ -457,22 +481,24 @@ export function CompareImagesView({
                 </div>
 
                 {prob !== null && (
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/80 dark:bg-slate-900/80">
-                    <div
-                      className={`h-full transition-all ${st.bar}`}
-                      style={{ width: `${Math.max(3, prob)}%` }}
+                  <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/80 dark:bg-slate-900/80">
+                    <motion.div
+                      initial={{ width: 0 }}
+                      animate={{ width: `${Math.max(3, prob)}%` }}
+                      transition={{ duration: 0.7 }}
+                      className={`h-full ${st.bar}`}
                     />
                   </div>
                 )}
 
-                <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+                <p className="text-[15px] leading-relaxed text-[#020C21] dark:text-slate-200">
                   {result.summary}
                 </p>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                <div className="flex flex-wrap items-center gap-2 text-sm text-[#4D5B77] dark:text-slate-400">
                   <span className="font-medium">
                     {result.sameSceneOrSubject
-                      ? 'Matching scene/subject detected'
-                      : 'Different scene or framing baseline'}
+                      ? 'Same scene or subject detected'
+                      : 'Different scene or framing'}
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>{result.limitations}</span>
@@ -482,405 +508,527 @@ export function CompareImagesView({
           })()}
 
           {/* Interactive Comparison View Switcher */}
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4 dark:border-slate-800 dark:bg-[#11192B]">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Visual &amp; Pixel Comparison
+          <div className="tl-card p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-base font-bold text-[#020C21] dark:text-slate-100">
+                Interactive Comparison
               </h3>
 
-              <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-[#0B1120]">
-                {(['side-by-side', 'slider', 'diff'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setInspectMode(mode)}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      inspectMode === mode
-                        ? 'bg-blue-700 text-white dark:bg-sky-500 dark:text-slate-950'
-                        : 'text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    {mode === 'side-by-side'
-                      ? 'Side by Side'
-                      : mode === 'slider'
-                      ? 'Before / After Slider'
-                      : 'Pixel Diff Heatmap'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {inspectMode === 'side-by-side' && (
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                <div className="rounded-xl border border-slate-800 bg-[#0F172A] p-3">
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-sky-300">
-                      <Eye className="h-3.5 w-3.5" />
-                      Real Reference: {result.realImage.filename}
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-400">
-                      {result.realImage.width} × {result.realImage.height}
-                    </span>
-                  </div>
-                  <img
-                    src={result.realImage.previewUrl}
-                    alt={result.realImage.filename}
-                    className="mx-auto max-h-[440px] w-full rounded object-contain"
-                  />
-                </div>
-
-                <div className="rounded-xl border border-slate-800 bg-[#0F172A] p-3">
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
-                      <Eye className="h-3.5 w-3.5" />
-                      Suspicious Photo: {result.suspiciousImage.filename}
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-400">
-                      {result.suspiciousImage.width} × {result.suspiciousImage.height}
-                    </span>
-                  </div>
-                  <div className="relative overflow-hidden rounded">
-                    <img
-                      src={result.suspiciousImage.previewUrl}
-                      alt={result.suspiciousImage.filename}
-                      className="mx-auto max-h-[440px] w-full object-contain"
-                    />
-                    {result.differences.map((d, idx) => {
-                      if (!d.suspiciousRegion) return null;
-                      const r = d.suspiciousRegion;
-                      const isActive = activeDiffIdx === idx;
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => setActiveDiffIdx(idx)}
-                          title={d.area}
-                          style={{
-                            left: `${r.x}%`,
-                            top: `${r.y}%`,
-                            width: `${r.width}%`,
-                            height: `${r.height}%`,
-                          }}
-                          className={`absolute rounded border-2 transition-colors ${
-                            isActive
-                              ? 'border-sky-400 bg-sky-400/20'
-                              : d.significance === 'Suspicious'
-                              ? 'border-rose-400/80 bg-rose-400/10 hover:bg-rose-400/20'
-                              : 'border-amber-400/80 bg-amber-400/10 hover:bg-amber-400/20'
-                          }`}
-                        >
-                          <span className="absolute -top-5 left-0 rounded bg-slate-950/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-100 whitespace-nowrap">
-                            #{idx + 1}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {inspectMode === 'slider' && (
-              <div className="space-y-3">
-                <div className="relative mx-auto max-w-2xl overflow-hidden rounded-xl border border-slate-800 bg-[#0F172A]">
-                  <img
-                    src={result.suspiciousImage.previewUrl}
-                    alt={result.suspiciousImage.filename}
-                    className="block max-h-[460px] w-full object-contain"
-                  />
-                  <div
-                    className="absolute inset-0 overflow-hidden"
-                    style={{ clipPath: `inset(0 ${100 - sliderPos}% 0 0)` }}
-                  >
-                    <img
-                      src={result.realImage.previewUrl}
-                      alt={result.realImage.filename}
-                      className="block max-h-[460px] w-full object-contain"
-                    />
-                  </div>
-                  <div
-                    className="pointer-events-none absolute inset-y-0 w-0.5 bg-sky-400"
-                    style={{ left: `${sliderPos}%` }}
-                  />
-                  <div className="pointer-events-none absolute left-3 top-3 rounded bg-slate-950/85 px-2 py-1 text-[11px] font-medium text-sky-300">
-                    Real Reference
-                  </div>
-                  <div className="pointer-events-none absolute right-3 top-3 rounded bg-slate-950/85 px-2 py-1 text-[11px] font-medium text-amber-300">
-                    Suspicious Photo
-                  </div>
-                </div>
-
-                <div className="mx-auto flex max-w-2xl items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
-                  <ArrowLeftRight className="h-4 w-4 shrink-0 text-blue-700 dark:text-sky-400" />
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={sliderPos}
-                    onChange={(e) => setSliderPos(Number(e.target.value))}
-                    className="w-full accent-blue-700 dark:accent-sky-400"
-                  />
-                  <span className="w-10 text-right font-mono tabular-nums">{sliderPos}%</span>
-                </div>
-              </div>
-            )}
-
-            {inspectMode === 'diff' && (
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-                <div className="rounded-xl border border-slate-800 bg-[#0F172A] p-3">
-                  <div className="mb-2 flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-medium text-sky-300">
-                      <Layers className="h-3.5 w-3.5" />
-                      Pixel Difference Heatmap (5× Amplified)
-                    </span>
-                    <span className="font-mono tabular-nums text-slate-400">
-                      Mean Delta: {result.meanPixelDiffPct}%
-                    </span>
-                  </div>
-                  {result.diffHeatmapUrl ? (
-                    <img
-                      src={result.diffHeatmapUrl}
-                      alt="Pixel difference heatmap"
-                      className="mx-auto max-h-[420px] w-full rounded object-contain"
-                    />
-                  ) : (
-                    <div className="flex h-64 items-center justify-center text-xs text-slate-400">
-                      Pixel difference map unavailable.
-                    </div>
-                  )}
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 flex flex-col justify-between space-y-4 dark:border-slate-800 dark:bg-[#0B1120]">
-                  <div className="space-y-2">
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      How to read the Pixel Diff Heatmap
-                    </h4>
-                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                      Bright areas highlight pixels where the suspicious photo diverges from the real reference after alignment. If both photos depict the same scene, localized bright patches reveal altered faces, swapped objects, or AI inpainting. If the photos are from different scenes, compare the signal table below instead.
-                    </p>
-                  </div>
-                  <dl className="divide-y divide-slate-200 text-xs dark:divide-slate-800">
-                    <div className="flex items-center justify-between py-2">
-                      <dt className="text-slate-500 dark:text-slate-400">
-                        Structural Pixel Similarity
-                      </dt>
-                      <dd className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.pixelSimilarityPct}%
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between py-2">
-                      <dt className="text-slate-500 dark:text-slate-400">Mean RGB Pixel Difference</dt>
-                      <dd className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.meanPixelDiffPct}%
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between py-2">
-                      <dt className="text-slate-500 dark:text-slate-400">
-                        Noise Residual Gap (Suspicious − Real)
-                      </dt>
-                      <dd className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.noiseDelta !== null
-                          ? `${result.noiseDelta > 0 ? '+' : ''}${result.noiseDelta}`
-                          : 'N/A'}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Observed Differences + Signal Comparison */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#11192B] lg:col-span-6 space-y-4">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Key Differences Observed ({result.differences.length})
-              </h3>
-              {result.differences.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  No itemized region differences returned. Review the summary and signal metrics alongside both photos.
-                </p>
-              ) : (
-                <div className="space-y-3">
-                  {result.differences.map((diff, idx) => {
-                    const active = activeDiffIdx === idx;
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex items-center gap-1 rounded-full border border-[#020C21]/10 bg-[#E6EDF6]/75 p-1 dark:border-white/10 dark:bg-[#081022]">
+                  {(['slider', 'side-by-side', 'diff'] as const).map((mode) => {
+                    const active = inspectMode === mode;
                     return (
-                      <button
-                        key={idx}
+                      <motion.button
+                        key={mode}
                         type="button"
-                        onClick={() => {
-                          setActiveDiffIdx(idx);
-                          setInspectMode('side-by-side');
-                        }}
-                        className={`w-full rounded-xl border p-3.5 text-left transition-colors ${
+                        whileTap={{ scale: 0.94 }}
+                        onClick={() => setInspectMode(mode)}
+                        className={`relative rounded-full px-4 py-1.5 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
                           active
-                            ? 'border-blue-600 bg-blue-50/40 dark:border-sky-400 dark:bg-sky-500/10'
-                            : 'border-slate-200 bg-slate-50/70 hover:border-slate-300 dark:border-slate-800 dark:bg-[#0B1120] dark:hover:border-slate-700'
+                            ? 'text-white'
+                            : 'text-[#4D5B77] hover:text-[#020C21] dark:text-slate-400 dark:hover:text-slate-100'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                            #{idx + 1} · {diff.area}
-                          </span>
-                          <span
-                            className={`text-[11px] font-semibold ${
-                              diff.significance === 'Suspicious'
-                                ? 'text-rose-700 dark:text-rose-300'
-                                : diff.significance === 'Consistent'
-                                ? 'text-blue-700 dark:text-sky-300'
-                                : 'text-amber-700 dark:text-amber-300'
-                            }`}
-                          >
-                            {diff.significance}
-                          </span>
-                        </div>
-                        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
-                          <div>
-                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              Real Photo:
-                            </span>
-                            <p className="mt-0.5 text-slate-700 dark:text-slate-300">
-                              {diff.realObservation}
-                            </p>
-                          </div>
-                          <div>
-                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              Suspicious Photo:
-                            </span>
-                            <p className="mt-0.5 text-slate-900 dark:text-slate-100">
-                              {diff.suspiciousObservation}
-                            </p>
-                          </div>
-                        </div>
-                      </button>
+                        {active && (
+                          <motion.span
+                            layoutId="compare-mode-pill"
+                            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                            className="absolute inset-0 rounded-full bg-[#0F1B31] shadow-sm dark:bg-[#5F88B4]"
+                          />
+                        )}
+                        <span className="relative z-10">
+                          {mode === 'side-by-side'
+                            ? 'Side by Side'
+                            : mode === 'slider'
+                            ? 'Drag Slider'
+                            : 'Difference Map'}
+                        </span>
+                      </motion.button>
                     );
                   })}
                 </div>
+
+                {inspectMode !== 'slider' && (
+                  <div className="inline-flex items-center gap-1 rounded-full border border-[#020C21]/10 bg-[#E6EDF6]/75 p-1 dark:border-white/10 dark:bg-[#081022]">
+                    {(
+                      [
+                        { value: 'fit', label: 'Fit' },
+                        { value: 1.5, label: '150%' },
+                        { value: 2, label: '200%' },
+                      ] as const
+                    ).map((z) => {
+                      const active = zoom === z.value;
+                      return (
+                        <motion.button
+                          key={String(z.value)}
+                          type="button"
+                          whileTap={{ scale: 0.93 }}
+                          onClick={() => setZoom(z.value)}
+                          className={`relative rounded-full px-3 py-1 font-mono text-xs font-semibold transition-colors ${
+                            active
+                              ? 'text-white'
+                              : 'text-[#4D5B77] hover:text-[#020C21] dark:text-slate-400 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          {active && (
+                            <motion.span
+                              layoutId="compare-zoom-pill"
+                              transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                              className="absolute inset-0 rounded-full bg-[#0F1B31] shadow-sm dark:bg-[#5F88B4]"
+                            />
+                          )}
+                          <span className="relative z-10">{z.label}</span>
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <AnimatePresence mode="wait">
+              {inspectMode === 'slider' && (
+                <motion.div
+                  key="slider"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2 }}
+                  className="space-y-3"
+                >
+                  <div
+                    ref={sliderContainerRef}
+                    onPointerDown={(e) => {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      setIsDraggingSlider(true);
+                      updateSliderFromPointer(e.clientX);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!isDraggingSlider) return;
+                      updateSliderFromPointer(e.clientX);
+                    }}
+                    onPointerUp={() => setIsDraggingSlider(false)}
+                    onPointerCancel={() => setIsDraggingSlider(false)}
+                    className="relative mx-auto max-w-3xl select-none overflow-hidden rounded-xl border border-white/10 bg-[#070E1F] cursor-ew-resize touch-none"
+                  >
+                    <img
+                      src={result.suspiciousImage.previewUrl}
+                      alt={result.suspiciousImage.filename}
+                      draggable={false}
+                      className="pointer-events-none block max-h-[460px] w-full object-contain"
+                    />
+                    <div
+                      className="pointer-events-none absolute inset-0 overflow-hidden"
+                      style={{ clipPath: `inset(0 ${100 - sliderPos}% 0 0)` }}
+                    >
+                      <img
+                        src={result.realImage.previewUrl}
+                        alt={result.realImage.filename}
+                        draggable={false}
+                        className="pointer-events-none block max-h-[460px] w-full object-contain"
+                      />
+                    </div>
+                    <div
+                      className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_12px_rgba(126,178,235,0.9)]"
+                      style={{ left: `${sliderPos}%` }}
+                    >
+                      <div className="absolute top-1/2 left-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/80 bg-[#0F1B31]/90 text-white shadow-lg backdrop-blur-md">
+                        <ArrowLeftRight className="h-4 w-4" />
+                      </div>
+                    </div>
+                    <div className="pointer-events-none absolute left-3 top-3 rounded-full bg-[#070E1F]/85 px-3 py-1 text-xs font-medium text-[#7EB2EB]">
+                      Original Photo
+                    </div>
+                    <div className="pointer-events-none absolute right-3 top-3 rounded-full bg-[#070E1F]/85 px-3 py-1 text-xs font-medium text-amber-300">
+                      Photo to Check
+                    </div>
+                  </div>
+
+                  <div className="mx-auto flex max-w-3xl items-center gap-3 text-sm text-[#4D5B77] dark:text-slate-300">
+                    <span className="text-xs font-semibold">Original</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={sliderPos}
+                      onChange={(e) => setSliderPos(Number(e.target.value))}
+                      className="w-full accent-[#4A78B0] dark:accent-[#7EB2EB]"
+                    />
+                    <span className="text-xs font-semibold">Checked</span>
+                    <span className="w-12 text-right font-mono tabular-nums">{sliderPos}%</span>
+                  </div>
+                </motion.div>
+              )}
+
+              {inspectMode === 'side-by-side' && (
+                <motion.div
+                  key="side-by-side"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2 }}
+                  className="grid grid-cols-1 gap-5 lg:grid-cols-2"
+                >
+                  <div className="rounded-xl border border-white/10 bg-[#070E1F] p-3">
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#7EB2EB]">
+                        <Eye className="h-3.5 w-3.5" />
+                        Original: {result.realImage.filename}
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-400">
+                        {result.realImage.width} × {result.realImage.height}
+                      </span>
+                    </div>
+                    <div className="overflow-auto rounded">
+                      <img
+                        src={result.realImage.previewUrl}
+                        alt={result.realImage.filename}
+                        style={zoomStyle}
+                        className="mx-auto max-h-[440px] w-full rounded object-contain transition-transform duration-150"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-[#070E1F] p-3">
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
+                        <Eye className="h-3.5 w-3.5" />
+                        Photo to Check: {result.suspiciousImage.filename}
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-400">
+                        {result.suspiciousImage.width} × {result.suspiciousImage.height}
+                      </span>
+                    </div>
+                    <div className="overflow-auto rounded">
+                      <div
+                        style={zoomStyle}
+                        className="relative mx-auto w-fit transition-transform duration-150"
+                      >
+                        <img
+                          src={result.suspiciousImage.previewUrl}
+                          alt={result.suspiciousImage.filename}
+                          className="mx-auto max-h-[440px] w-full object-contain"
+                        />
+                        {result.differences.map((d, idx) => {
+                          if (!d.suspiciousRegion) return null;
+                          const r = d.suspiciousRegion;
+                          const isActive = activeDiffIdx === idx;
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setActiveDiffIdx(isActive ? null : idx)}
+                              title={d.area}
+                              style={{
+                                left: `${r.x}%`,
+                                top: `${r.y}%`,
+                                width: `${r.width}%`,
+                                height: `${r.height}%`,
+                              }}
+                              className={`absolute rounded border-2 transition-all ${
+                                isActive
+                                  ? 'border-[#7EB2EB] bg-[#7EB2EB]/25 ring-2 ring-[#7EB2EB]/70'
+                                  : d.significance === 'Suspicious'
+                                  ? 'border-rose-400/85 bg-rose-400/10 hover:bg-rose-400/20'
+                                  : 'border-amber-400/80 bg-amber-400/10 hover:bg-amber-400/20'
+                              }`}
+                            >
+                              <span className="absolute -top-5 left-0 rounded bg-[#070E1F]/95 px-1.5 py-0.5 text-[10px] font-semibold text-slate-100 whitespace-nowrap">
+                                #{idx + 1}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+
+              {inspectMode === 'diff' && (
+                <motion.div
+                  key="diff"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.2 }}
+                  className="grid grid-cols-1 gap-5 lg:grid-cols-2"
+                >
+                  <div className="rounded-xl border border-white/10 bg-[#070E1F] p-3">
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#7EB2EB]">
+                        <Layers className="h-3.5 w-3.5" />
+                        Difference Map
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-400">
+                        {result.meanPixelDiffPct}% Avg Difference
+                      </span>
+                    </div>
+                    {result.diffHeatmapUrl ? (
+                      <div className="overflow-auto rounded">
+                        <img
+                          src={result.diffHeatmapUrl}
+                          alt="Difference heatmap"
+                          style={zoomStyle}
+                          className="mx-auto max-h-[420px] w-full rounded object-contain transition-transform duration-150"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex h-64 items-center justify-center text-xs text-slate-400">
+                        Difference map unavailable.
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-[#020C21]/10 bg-[#E6EDF6]/60 p-5 flex flex-col justify-between space-y-4 dark:border-white/10 dark:bg-[#081022]">
+                    <div className="space-y-2">
+                      <h4 className="text-base font-bold text-[#020C21] dark:text-slate-100">
+                        How to read this map
+                      </h4>
+                      <p className="text-sm leading-relaxed text-[#4D5B77] dark:text-slate-400">
+                        Bright spots highlight areas that changed between the two photos. When both photos show the same scene, bright outlines pinpoint edited objects, swapped faces, or airbrushed textures.
+                      </p>
+                    </div>
+                    <dl className="divide-y divide-[#020C21]/10 text-sm dark:divide-white/10">
+                      <div className="flex items-center justify-between py-2.5">
+                        <dt className="text-[#59627E] dark:text-slate-400">Overall Visual Match</dt>
+                        <dd className="font-mono font-semibold tabular-nums text-[#020C21] dark:text-slate-100">
+                          {result.pixelSimilarityPct}%
+                        </dd>
+                      </div>
+                      <div className="flex items-center justify-between py-2.5">
+                        <dt className="text-[#59627E] dark:text-slate-400">Average Pixel Difference</dt>
+                        <dd className="font-mono font-semibold tabular-nums text-[#020C21] dark:text-slate-100">
+                          {result.meanPixelDiffPct}%
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Observed Differences + Collapsible Technical Details */}
+          <div className="tl-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-bold text-[#020C21] dark:text-slate-100">
+                Key Differences Found ({result.differences.length})
+              </h3>
+              {activeDiffIdx !== null && (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => setActiveDiffIdx(null)}
+                  className="text-sm font-medium text-[#4A78B0] hover:underline dark:text-[#7EB2EB]"
+                >
+                  Clear selection
+                </motion.button>
               )}
             </div>
 
-            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs dark:border-slate-800 dark:bg-[#11192B] lg:col-span-6">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Signal &amp; Metadata Comparison
-              </h3>
-              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                Primary metrics measure actual pixel noise, frequency harmonics, and compression residuals. Metadata is advisory only.
+            {result.differences.length === 0 ? (
+              <p className="text-sm text-[#59627E] dark:text-slate-400">
+                No specific regional differences stood out. Check the summary above for overall details.
               </p>
-
-              <div className="mt-4 overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                      <th className="pb-2 font-semibold">Signal</th>
-                      <th className="pb-2 font-semibold">Real Reference</th>
-                      <th className="pb-2 font-semibold">Suspicious Photo</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    <tr>
-                      <td className="py-2.5 text-slate-500 dark:text-slate-400">
-                        Dimensions &amp; Format
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.realImage.width}×{result.realImage.height} ·{' '}
-                        {result.realImage.format.toUpperCase()}
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.suspiciousImage.width}×{result.suspiciousImage.height} ·{' '}
-                        {result.suspiciousImage.format.toUpperCase()}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 text-slate-500 dark:text-slate-400">
-                        2D-FFT High-Freq Ratio
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.realImage.fftMetrics
-                          ? `${(result.realImage.fftMetrics.highFreqEnergyRatio * 100).toFixed(1)}%`
-                          : 'N/A'}
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.suspiciousImage.fftMetrics
-                          ? `${(result.suspiciousImage.fftMetrics.highFreqEnergyRatio * 100).toFixed(1)}%`
-                          : 'N/A'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 text-slate-500 dark:text-slate-400">FFT Grid Peak</td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.realImage.fftMetrics
-                          ? `${result.realImage.fftMetrics.periodicGridPeakRatio}x`
-                          : 'N/A'}
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.suspiciousImage.fftMetrics
-                          ? `${result.suspiciousImage.fftMetrics.periodicGridPeakRatio}x`
-                          : 'N/A'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 text-slate-500 dark:text-slate-400">
-                        Noise Residual (Mean)
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.realImage.laplacianMean ?? 'N/A'}
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.suspiciousImage.laplacianMean ?? 'N/A'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 text-slate-500 dark:text-slate-400">Noise Uniformity</td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.realImage.blockNoiseUniformity ?? 'N/A'}
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.suspiciousImage.blockNoiseUniformity ?? 'N/A'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 text-slate-500 dark:text-slate-400">
-                        Edit Heatmap (Mean / Max)
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.realImage.elaMeanDelta} / {result.realImage.elaMaxDelta}
-                      </td>
-                      <td className="py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {result.suspiciousImage.elaMeanDelta} / {result.suspiciousImage.elaMaxDelta}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 text-slate-500 dark:text-slate-400">
-                        Camera EXIF (Advisory)
-                      </td>
-                      <td className="py-2.5 text-slate-700 dark:text-slate-300">
-                        {result.realImage.cameraLabel || 'Not present'}
-                      </td>
-                      <td className="py-2.5 text-slate-700 dark:text-slate-300">
-                        {result.suspiciousImage.cameraLabel || 'Not present'}
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 text-slate-500 dark:text-slate-400">
-                        AI Generator Tags
-                      </td>
-                      <td className="py-2.5 text-slate-700 dark:text-slate-300">
-                        {result.realImage.provenance.aiGeneratorSignatures.length > 0
-                          ? result.realImage.provenance.aiGeneratorSignatures.join(', ')
-                          : 'None'}
-                      </td>
-                      <td className="py-2.5 text-slate-700 dark:text-slate-300">
-                        {result.suspiciousImage.provenance.aiGeneratorSignatures.length > 0
-                          ? result.suspiciousImage.provenance.aiGeneratorSignatures.join(', ')
-                          : 'None'}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+            ) : (
+              <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+                {result.differences.map((diff, idx) => {
+                  const active = activeDiffIdx === idx;
+                  return (
+                    <motion.button
+                      key={idx}
+                      type="button"
+                      whileHover={{ y: -2 }}
+                      whileTap={{ scale: 0.985 }}
+                      onClick={() => {
+                        setActiveDiffIdx(idx);
+                        setInspectMode('side-by-side');
+                      }}
+                      className={`w-full rounded-xl border p-4 text-left transition-colors ${
+                        active
+                          ? 'border-[#4A78B0]/45 bg-[#4A78B0]/12 dark:border-[#7EB2EB] dark:bg-[#5F88B4]/18'
+                          : 'border-[#020C21]/10 bg-[#E6EDF6]/60 hover:border-[#4A78B0]/30 dark:border-white/10 dark:bg-[#081022] dark:hover:border-white/20'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-sm font-bold text-[#020C21] dark:text-slate-100">
+                          #{idx + 1} · {diff.area}
+                        </span>
+                        <span
+                          className={`text-xs font-semibold ${
+                            diff.significance === 'Suspicious'
+                              ? 'text-rose-700 dark:text-rose-300'
+                              : diff.significance === 'Consistent'
+                              ? 'text-[#1D4E89] dark:text-[#89B8EA]'
+                              : 'text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {diff.significance}
+                        </span>
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 text-sm">
+                        <div>
+                          <span className="text-xs font-medium text-[#59627E] dark:text-slate-400">
+                            Original Photo
+                          </span>
+                          <p className="mt-0.5 text-[#4D5B77] dark:text-slate-300">
+                            {diff.realObservation}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-xs font-medium text-[#59627E] dark:text-slate-400">
+                            Checked Photo
+                          </span>
+                          <p className="mt-0.5 text-[#020C21] dark:text-slate-100">
+                            {diff.suspiciousObservation}
+                          </p>
+                        </div>
+                      </div>
+                    </motion.button>
+                  );
+                })}
               </div>
+            )}
+
+            {/* Collapsible Technical Metrics */}
+            <div className="border-t border-[#020C21]/10 pt-3 dark:border-white/10">
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.99 }}
+                onClick={() => setShowTechnicalDetails((v) => !v)}
+                aria-expanded={showTechnicalDetails}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-sm font-semibold text-[#4D5B77] hover:bg-[#E6EDF6]/65 hover:text-[#020C21] dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-white transition-colors"
+              >
+                <span>Technical Details (Pixel, Noise &amp; Camera Info)</span>
+                <motion.span
+                  animate={{ rotate: showTechnicalDetails ? 180 : 0 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </motion.span>
+              </motion.button>
+
+              <AnimatePresence initial={false}>
+                {showTechnicalDetails && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.22 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="mt-3 overflow-x-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead>
+                          <tr className="border-b border-[#020C21]/10 text-[#59627E] dark:border-white/10 dark:text-slate-400">
+                            <th className="pb-2 font-semibold">Metric</th>
+                            <th className="pb-2 font-semibold">Original Photo</th>
+                            <th className="pb-2 font-semibold">Checked Photo</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#020C21]/10 dark:divide-white/10">
+                          <tr>
+                            <td className="py-2.5 text-[#59627E] dark:text-slate-400">
+                              Dimensions &amp; Type
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.realImage.width}×{result.realImage.height} ·{' '}
+                              {result.realImage.format.toUpperCase()}
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.suspiciousImage.width}×{result.suspiciousImage.height} ·{' '}
+                              {result.suspiciousImage.format.toUpperCase()}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 text-[#59627E] dark:text-slate-400">
+                              High-Frequency Detail
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.realImage.fftMetrics
+                                ? `${(result.realImage.fftMetrics.highFreqEnergyRatio * 100).toFixed(1)}%`
+                                : 'N/A'}
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.suspiciousImage.fftMetrics
+                                ? `${(result.suspiciousImage.fftMetrics.highFreqEnergyRatio * 100).toFixed(1)}%`
+                                : 'N/A'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 text-[#59627E] dark:text-slate-400">
+                              Upscaling Grid Peak
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.realImage.fftMetrics
+                                ? `${result.realImage.fftMetrics.periodicGridPeakRatio}x`
+                                : 'N/A'}
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.suspiciousImage.fftMetrics
+                                ? `${result.suspiciousImage.fftMetrics.periodicGridPeakRatio}x`
+                                : 'N/A'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 text-[#59627E] dark:text-slate-400">
+                              Pixel Noise Mean
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.realImage.laplacianMean ?? 'N/A'}
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.suspiciousImage.laplacianMean ?? 'N/A'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 text-[#59627E] dark:text-slate-400">
+                              Compression Score (Avg / Peak)
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.realImage.elaMeanDelta} / {result.realImage.elaMaxDelta}
+                            </td>
+                            <td className="py-2.5 font-mono tabular-nums text-[#020C21] dark:text-slate-100">
+                              {result.suspiciousImage.elaMeanDelta} / {result.suspiciousImage.elaMaxDelta}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 text-[#59627E] dark:text-slate-400">
+                              Camera Info
+                            </td>
+                            <td className="py-2.5 text-[#4D5B77] dark:text-slate-300">
+                              {result.realImage.cameraLabel || 'Not saved'}
+                            </td>
+                            <td className="py-2.5 text-[#4D5B77] dark:text-slate-300">
+                              {result.suspiciousImage.cameraLabel || 'Not saved'}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 text-[#59627E] dark:text-slate-400">
+                              AI Generator Tags
+                            </td>
+                            <td className="py-2.5 text-[#4D5B77] dark:text-slate-300">
+                              {result.realImage.provenance.aiGeneratorSignatures.length > 0
+                                ? result.realImage.provenance.aiGeneratorSignatures.join(', ')
+                                : 'None'}
+                            </td>
+                            <td className="py-2.5 text-[#4D5B77] dark:text-slate-300">
+                              {result.suspiciousImage.provenance.aiGeneratorSignatures.length > 0
+                                ? result.suspiciousImage.provenance.aiGeneratorSignatures.join(', ')
+                                : 'None'}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
-        </div>
+        </motion.div>
       )}
     </div>
   );

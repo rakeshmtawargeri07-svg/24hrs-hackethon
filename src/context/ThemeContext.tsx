@@ -1,4 +1,5 @@
 import { Moon, Sun } from 'lucide-react';
+import { motion } from 'motion/react';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
 export type ThemeMode = 'light' | 'dark';
@@ -59,24 +60,26 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
   const isDark = theme === 'dark';
 
   return (
-    <button
+    <motion.button
       type="button"
+      whileHover={{ y: -1 }}
+      whileTap={{ scale: 0.94 }}
       onClick={toggleTheme}
       aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
       title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+      className="inline-flex items-center gap-2 rounded-full border border-white/85 bg-white/80 px-3.5 py-2 text-sm font-semibold text-[#0F1B31] backdrop-blur-md shadow-[0_4px_14px_rgba(28,52,92,0.06)] hover:bg-white dark:border-white/15 dark:bg-[#0F1B35]/85 dark:text-slate-100 dark:hover:bg-[#17284A] transition-colors whitespace-nowrap shrink-0"
     >
       {isDark ? (
         <>
-          <Sun className="h-3.5 w-3.5 text-amber-400" />
+          <Sun className="h-4 w-4 text-amber-300" />
           {!compact && <span>Light</span>}
         </>
       ) : (
         <>
-          <Moon className="h-3.5 w-3.5 text-blue-700" />
+          <Moon className="h-4 w-4 text-[#4A78B0]" />
           {!compact && <span>Dark</span>}
         </>
       )}
-    </button>
+    </motion.button>
   );
 }

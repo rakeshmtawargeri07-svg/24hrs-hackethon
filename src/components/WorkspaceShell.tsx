@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { ThemeToggle } from '../context/ThemeContext';
@@ -31,11 +32,11 @@ const NAV_ITEMS: Array<{
   breadcrumb: string;
   icon: typeof LayoutDashboard;
 }> = [
-  { id: 'overview', label: 'Dashboard', breadcrumb: 'DASHBOARD', icon: LayoutDashboard },
-  { id: 'case', label: 'Case Results & Inspector', breadcrumb: 'CASE_INSPECTOR', icon: FolderSearch },
-  { id: 'new', label: 'New Investigation', breadcrumb: 'NEW_INVESTIGATION', icon: PlusCircle },
-  { id: 'compare', label: 'Photo Comparison', breadcrumb: 'PHOTO_COMPARE', icon: Columns2 },
-  { id: 'settings', label: 'Engine & Settings', breadcrumb: 'ENGINE_SETTINGS', icon: SlidersHorizontal },
+  { id: 'overview', label: 'Overview', breadcrumb: 'Overview', icon: LayoutDashboard },
+  { id: 'case', label: 'My Results', breadcrumb: 'Results & Inspector', icon: FolderSearch },
+  { id: 'new', label: 'Check Media', breadcrumb: 'New Check', icon: PlusCircle },
+  { id: 'compare', label: 'Compare Photos', breadcrumb: 'Compare Photos', icon: Columns2 },
+  { id: 'settings', label: 'Settings', breadcrumb: 'Settings', icon: SlidersHorizontal },
 ];
 
 export function WorkspaceShell({ onBackToLanding }: { onBackToLanding: () => void }) {
@@ -47,11 +48,8 @@ export function WorkspaceShell({ onBackToLanding }: { onBackToLanding: () => voi
   const [activeInvestigation, setActiveInvestigation] = useState<InvestigationDetail | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
   const [queuedQuickFiles, setQueuedQuickFiles] = useState<File[]>([]);
-  const [engineReadyCount, setEngineReadyCount] = useState<{
-    active: number;
-    total: number;
-  } | null>(null);
 
   const loadInvestigation = useCallback(
     async (id: number) => {
@@ -118,29 +116,6 @@ export function WorkspaceShell({ onBackToLanding }: { onBackToLanding: () => voi
     void loadDashboard();
   }, [loadDashboard]);
 
-  useEffect(() => {
-    if (!user) return;
-    let mounted = true;
-    apiFetch<{ geminiConfigured: boolean; modalities: Array<{ modality: string }> }>(
-      user,
-      '/api/models/status'
-    )
-      .then((res) => {
-        if (!mounted) return;
-        const total = Array.isArray(res?.modalities) ? res.modalities.length : 4;
-        setEngineReadyCount({
-          active: res?.geminiConfigured ? total : Math.max(0, total - 1),
-          total,
-        });
-      })
-      .catch(() => {
-        /* non-blocking */
-      });
-    return () => {
-      mounted = false;
-    };
-  }, [user]);
-
   const handleInvestigationCreated = (inv: InvestigationDetail) => {
     setActiveInvestigation(inv);
     setQueuedQuickFiles([]);
@@ -187,8 +162,8 @@ export function WorkspaceShell({ onBackToLanding }: { onBackToLanding: () => voi
     if (!target) return;
     exportForensicPdfReport(
       target,
-      dbUser?.displayName || user?.displayName || 'TruthLens Analyst',
-      true
+      dbUser?.displayName || user?.displayName || 'TruthLens User',
+      dbUser?.includeLimitationsInExports ?? true
     );
     await apiFetch(user, `/api/investigations/${target.id}/log-export`, {
       method: 'POST',
@@ -204,12 +179,12 @@ export function WorkspaceShell({ onBackToLanding }: { onBackToLanding: () => voi
       }
       await loadDashboard();
     } catch (err: any) {
-      setWorkspaceError(err?.message || 'Failed to delete investigation.');
+      setWorkspaceError(err?.message || 'Failed to delete check.');
     }
   };
 
   const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
-  const displayName = dbUser?.displayName || user?.displayName || 'Forensic Analyst';
+  const displayName = dbUser?.displayName || user?.displayName || 'TruthLens Member';
   const avatarInitials =
     displayName
       .split(/\s+/)
@@ -218,327 +193,411 @@ export function WorkspaceShell({ onBackToLanding }: { onBackToLanding: () => voi
       .map((p) => p[0]?.toUpperCase())
       .join('') || 'TL';
 
+  const searchMatches = (dashboardData?.investigations ?? [])
+    .filter((inv) => {
+      const q = globalSearch.trim().toLowerCase();
+      if (!q) return false;
+      return (
+        inv.title.toLowerCase().includes(q) || inv.caseCode.toLowerCase().includes(q)
+      );
+    })
+    .slice(0, 4);
+
   return (
-    <div className="flex min-h-screen bg-[#F8FAFC] text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 transition-colors">
-      {/* Left Navigation Sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0E1526] lg:flex">
-        <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={onBackToLanding}
-            className="flex items-center gap-2.5 text-left group"
-          >
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-700 text-white shadow-xs group-hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:group-hover:bg-sky-400 transition-colors">
-              <ShieldCheck className="h-4 w-4" />
-            </div>
-            <div>
-              <span className="block text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                TRUTHLENS
-              </span>
-              <span className="block font-mono text-[10px] font-medium uppercase tracking-wider text-blue-700 dark:text-sky-400">
-                Digital Forensics
-              </span>
-            </div>
-          </button>
+    <MotionConfig reducedMotion="user">
+      <div className="tl-workspace tl-workspace-bg relative flex min-h-screen text-[15px] text-[#020C21] dark:text-slate-100 transition-colors">
+        {/* Dynamic Studio Atmospheric Backdrop */}
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+          <div className="tl-forest-grid absolute inset-0" />
+          <div className="tl-workspace-dots absolute inset-0" />
+          <div className="tl-orb-a absolute -left-24 -top-24 h-[520px] w-[580px] rounded-full bg-[#6898D4]/25 blur-[110px] dark:bg-[#4A78B0]/28" />
+          <div className="tl-orb-b absolute right-[-8%] top-[18%] h-[480px] w-[520px] rounded-full bg-white/80 blur-[110px] dark:bg-[#2F5B9E]/24" />
+          <div className="tl-orb-c absolute bottom-[-10%] left-[32%] h-[440px] w-[560px] rounded-full bg-[#8CB4E4]/22 blur-[120px] dark:bg-[#1E3B6E]/32" />
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3 py-4">
-          <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            Investigation Rail
-          </p>
-          <nav className="space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-blue-50 font-semibold text-blue-700 border border-blue-100 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30'
-                      : 'font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 border border-transparent dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100'
-                  }`}
-                >
-                  <Icon
-                    className={`h-4 w-4 shrink-0 ${
-                      active
-                        ? 'text-blue-700 dark:text-sky-400'
-                        : 'text-slate-400 dark:text-slate-500'
-                    }`}
-                  />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
+        {/* Floating Frosted Glass Sidebar */}
+        <aside className="relative z-10 hidden w-72 shrink-0 p-3.5 pr-0 lg:block">
+          <div className="sticky top-3.5 flex h-[calc(100vh-1.75rem)] flex-col rounded-[26px] border border-white/85 bg-white/68 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_18px_46px_rgba(22,44,82,0.08)] dark:border-white/12 dark:bg-[#0B1730]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_20px_54px_rgba(2,8,23,0.5)]">
+            <div className="border-b border-[#020C21]/10 px-5 py-5 dark:border-white/10">
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={onBackToLanding}
+                className="flex items-center gap-3 text-left group"
+              >
+                <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#0F1B31] text-white shadow-[0_6px_16px_rgba(15,27,49,0.22)] group-hover:bg-[#1A2B45] dark:bg-[#5F88B4] dark:text-white dark:group-hover:bg-[#729BC7] transition-colors">
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
+                <div>
+                  <span className="block text-base font-bold tracking-tight text-[#020C21] dark:text-white">
+                    TruthLens
+                  </span>
+                  <span className="block text-xs font-medium text-[#4A78B0] dark:text-[#7EB2EB]">
+                    Authenticity Studio
+                  </span>
+                </div>
+              </motion.button>
+            </div>
 
-        {/* Bottom Engine Summary & User Account */}
-        <div className="space-y-3 border-t border-slate-200 p-4 dark:border-slate-800">
-          {engineReadyCount && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-left hover:border-slate-300 dark:border-slate-800 dark:bg-[#11192B] dark:hover:border-slate-700 transition-colors"
-            >
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-mono font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Forensic Engines
-                </span>
-                <span className="h-2 w-2 rounded-full bg-blue-600 dark:bg-sky-400" />
-              </div>
-              <p className="mt-1 text-xs font-semibold text-slate-800 dark:text-slate-100">
-                Analyzers Active: {engineReadyCount.active}/{engineReadyCount.total} Ready
+            <div className="flex-1 overflow-y-auto px-3.5 py-5">
+              <p className="px-3.5 pb-2.5 text-xs font-semibold uppercase tracking-wider text-[#59627E] dark:text-slate-400">
+                Workspace
               </p>
-              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-blue-700 dark:bg-sky-400"
-                  style={{
-                    width: `${Math.round(
-                      (engineReadyCount.active / Math.max(1, engineReadyCount.total)) * 100
-                    )}%`,
-                  }}
-                />
-              </div>
-            </button>
-          )}
+              <nav className="space-y-1.5">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <motion.button
+                      key={item.id}
+                      type="button"
+                      whileHover={{ x: active ? 0 : 3 }}
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => setActiveTab(item.id)}
+                      className={`relative flex w-full items-center gap-3 rounded-full px-4 py-3 text-left text-[15px] transition-colors whitespace-nowrap ${
+                        active
+                          ? 'font-semibold text-white'
+                          : 'font-medium text-[#4D5B77] hover:bg-white/75 hover:text-[#020C21] dark:text-slate-300 dark:hover:bg-white/8 dark:hover:text-white'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="workspace-nav-pill"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          className="absolute inset-0 rounded-full bg-[#0F1B31] shadow-[0_10px_24px_rgba(15,27,49,0.22)] dark:bg-[#5F88B4] dark:shadow-[0_10px_24px_rgba(95,136,180,0.28)]"
+                        />
+                      )}
+                      <Icon
+                        className={`relative z-10 h-[18px] w-[18px] shrink-0 ${
+                          active ? 'text-white' : 'text-[#59627E] dark:text-slate-400'
+                        }`}
+                      />
+                      <span className="relative z-10 truncate">{item.label}</span>
+                    </motion.button>
+                  );
+                })}
+              </nav>
+            </div>
 
-          <div className="flex items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-[#11192B]">
-            <div className="flex min-w-0 items-center gap-2.5">
-              {user?.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={displayName}
-                  className="h-8 w-8 shrink-0 rounded-full object-cover border border-slate-200 dark:border-slate-700"
-                />
-              ) : (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-50 font-mono text-xs font-semibold text-blue-700 border border-blue-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30">
-                  {avatarInitials}
+            {/* Bottom User Account */}
+            <div className="border-t border-[#020C21]/10 p-4 dark:border-white/10">
+              <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-white/85 bg-white/75 p-3 backdrop-blur-md dark:border-white/10 dark:bg-[#0F1B35]/80">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {user?.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt={displayName}
+                      className="h-9 w-9 shrink-0 rounded-full object-cover border border-white/80 dark:border-white/15"
+                    />
+                  ) : (
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0F1B31] font-mono text-xs font-semibold text-white dark:bg-[#5F88B4]">
+                      {avatarInitials}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-[#020C21] dark:text-white">
+                      {displayName}
+                    </p>
+                    <p className="truncate text-xs text-[#59627E] dark:text-slate-400">
+                      {user?.email}
+                    </p>
+                  </div>
                 </div>
-              )}
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
-                  {displayName}
-                </p>
-                <p className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                  {user?.email}
-                </p>
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.9 }}
+                  onClick={() => void logout()}
+                  title="Sign Out"
+                  aria-label="Sign Out"
+                  className="shrink-0 rounded-full p-2 text-[#59627E] hover:bg-[#E6EDF6] hover:text-[#020C21] dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white transition-colors"
+                >
+                  <LogOut className="h-4 w-4" />
+                </motion.button>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              title="Sign Out"
-              aria-label="Sign Out"
-              className="shrink-0 rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
           </div>
-        </div>
-      </aside>
+        </aside>
 
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs dark:bg-black/70"
-            onClick={() => setMobileMenuOpen(false)}
-          />
-          <aside className="relative z-10 flex w-64 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0E1526]">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-700 text-white dark:bg-sky-500 dark:text-slate-950">
-                  <ShieldCheck className="h-4 w-4" />
-                </div>
-                <span className="text-sm font-bold text-slate-900 dark:text-slate-50">
-                  TRUTHLENS
-                </span>
-              </div>
-              <button
-                type="button"
+        {/* Mobile Navigation Drawer */}
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <div className="fixed inset-0 z-50 flex lg:hidden">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 bg-[#020C21]/35 backdrop-blur-md dark:bg-black/75"
                 onClick={() => setMobileMenuOpen(false)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-                aria-label="Close navigation menu"
+              />
+              <motion.aside
+                initial={{ x: -280 }}
+                animate={{ x: 0 }}
+                exit={{ x: -280 }}
+                transition={{ type: 'spring', stiffness: 360, damping: 34 }}
+                className="relative z-10 flex w-72 flex-col border-r border-white/80 bg-white/90 backdrop-blur-2xl dark:border-white/10 dark:bg-[#0A1328]/95"
               >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <nav className="flex-1 space-y-1 p-3">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
+                <div className="flex items-center justify-between border-b border-[#020C21]/10 px-5 py-4 dark:border-white/10">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0F1B31] text-white dark:bg-[#5F88B4]">
+                      <ShieldCheck className="h-4 w-4" />
+                    </div>
+                    <span className="text-base font-bold text-[#020C21] dark:text-white">
+                      TruthLens
+                    </span>
+                  </div>
                   <button
-                    key={item.id}
                     type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-xs font-medium ${
-                      active
-                        ? 'bg-blue-50 font-semibold text-blue-700 dark:bg-sky-500/15 dark:text-sky-300'
-                        : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/60 dark:hover:text-slate-100'
-                    }`}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="rounded-full p-1.5 text-[#59627E] hover:bg-[#E6EDF6] hover:text-[#020C21] dark:hover:bg-white/10 dark:hover:text-white"
+                    aria-label="Close navigation menu"
                   >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
+                    <X className="h-5 w-5" />
                   </button>
-                );
-              })}
-            </nav>
-            <div className="space-y-2 border-t border-slate-200 p-4 dark:border-slate-800">
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-slate-500 dark:text-slate-400">Theme</span>
-                <ThemeToggle />
-              </div>
-              <button
-                type="button"
-                onClick={() => void logout()}
-                className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>Sign Out</span>
-              </button>
+                </div>
+                <nav className="flex-1 space-y-1.5 p-3.5">
+                  {NAV_ITEMS.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setMobileMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-3 rounded-full px-4 py-3 text-left text-sm font-medium ${
+                          active
+                            ? 'bg-[#0F1B31] font-semibold text-white dark:bg-[#5F88B4]'
+                            : 'text-[#4D5B77] hover:bg-white/75 hover:text-[#020C21] dark:text-slate-300 dark:hover:bg-white/5 dark:hover:text-white'
+                        }`}
+                      >
+                        <Icon className="h-4.5 w-4.5 shrink-0" />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+                <div className="space-y-2.5 border-t border-[#020C21]/10 p-4 dark:border-white/10">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-[#59627E] dark:text-slate-400">Theme</span>
+                    <ThemeToggle />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void logout()}
+                    className="flex w-full items-center justify-center gap-2 rounded-full border border-[#020C21]/15 px-3 py-2.5 text-sm font-medium text-[#020C21] hover:bg-white dark:border-white/15 dark:text-slate-200 dark:hover:bg-white/5"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </motion.aside>
             </div>
-          </aside>
-        </div>
-      )}
+          )}
+        </AnimatePresence>
 
-      {/* Main Content Shell */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Utility Bar */}
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-6 py-3 backdrop-blur-sm dark:border-slate-800 dark:bg-[#0B1120]/90">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
-              aria-label="Open menu"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
-            <div className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-wider">
-              <span className="text-slate-400 dark:text-slate-500">TRUTHLENS</span>
-              <span className="text-slate-300 dark:text-slate-600">/</span>
-              <span className="font-semibold text-blue-700 dark:text-sky-400 truncate">
-                {currentNav.breadcrumb}
-              </span>
-            </div>
+        {/* Main Content Shell */}
+        <div className="relative z-10 flex min-w-0 flex-1 flex-col">
+          {/* Floating Frosted Glass Top Utility Bar */}
+          <div className="sticky top-3.5 z-20 px-4 pt-3.5 sm:px-6 lg:px-8">
+            <header className="mx-auto flex w-full max-w-[1680px] items-center justify-between gap-4 rounded-[22px] border border-white/85 bg-white/72 px-5 py-3 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_12px_32px_rgba(22,44,82,0.07)] dark:border-white/12 dark:bg-[#0B1730]/78 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_14px_38px_rgba(2,8,23,0.45)]">
+              <div className="flex min-w-0 items-center gap-3">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.92 }}
+                  onClick={() => setMobileMenuOpen(true)}
+                  className="rounded-full border border-white/80 bg-white/75 p-2 text-[#0F1B31] hover:bg-white dark:border-white/10 dark:bg-[#0F1B35] dark:text-slate-200 dark:hover:bg-white/10 lg:hidden"
+                  aria-label="Open menu"
+                >
+                  <Menu className="h-4.5 w-4.5" />
+                </motion.button>
+                <div className="flex items-center gap-2 text-sm font-medium">
+                  <span className="text-[#59627E] dark:text-slate-400">TruthLens</span>
+                  <span className="text-[#A7B4C6] dark:text-slate-600">/</span>
+                  <span className="font-semibold text-[#020C21] dark:text-white truncate">
+                    {currentNav.breadcrumb}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="relative hidden sm:block w-60 md:w-76">
+                  <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-[#59627E]" />
+                  <input
+                    type="text"
+                    value={globalSearch}
+                    onFocus={() => setSearchFocused(true)}
+                    onBlur={() => setTimeout(() => setSearchFocused(false), 160)}
+                    onChange={(e) => setGlobalSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && activeTab !== 'overview') {
+                        setActiveTab('overview');
+                        setSearchFocused(false);
+                      }
+                    }}
+                    placeholder="Search saved checks..."
+                    className="w-full rounded-full border border-white/85 bg-white/75 pl-10 pr-8 py-2 text-sm text-[#020C21] placeholder-[#59627E] focus:border-[#4A78B0] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-[#0F1B35]/80 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-[#6D9BD1] transition-colors"
+                  />
+                  {globalSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setGlobalSearch('')}
+                      aria-label="Clear search"
+                      className="absolute right-3 top-2.5 rounded-full p-0.5 text-[#59627E] hover:text-[#020C21] dark:hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+
+                  <AnimatePresence>
+                    {searchFocused && globalSearch.trim().length > 0 && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                        transition={{ duration: 0.16 }}
+                        className="absolute left-0 right-0 top-full z-40 mt-2 overflow-hidden rounded-2xl border border-white/85 bg-white/95 p-1.5 shadow-[0_18px_44px_rgba(15,27,49,0.18)] backdrop-blur-2xl dark:border-white/15 dark:bg-[#0D172E]/95"
+                      >
+                        {searchMatches.map((inv) => (
+                          <button
+                            key={inv.id}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleOpenInvestigation(inv.id);
+                              setSearchFocused(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-sm hover:bg-[#E6EDF6]/80 dark:hover:bg-white/10 transition-colors"
+                          >
+                            <span className="truncate font-medium text-[#020C21] dark:text-slate-100">
+                              {inv.title}
+                            </span>
+                            <span className="shrink-0 text-xs font-semibold text-[#4A78B0] dark:text-[#7EB2EB]">
+                              Open
+                            </span>
+                          </button>
+                        ))}
+                        {searchMatches.length === 0 && (
+                          <p className="px-3.5 py-2.5 text-sm text-[#59627E] dark:text-slate-400">
+                            No matching checks found
+                          </p>
+                        )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                <ThemeToggle />
+
+                {activeTab !== 'new' && (
+                  <motion.button
+                    type="button"
+                    whileHover={{ y: -1, scale: 1.02 }}
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => setActiveTab('new')}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#0F1B31] px-4.5 py-2 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(15,27,49,0.2)] hover:bg-[#1A2B45] dark:bg-[#5F88B4] dark:text-white dark:hover:bg-[#729BC7] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>Check Media</span>
+                  </motion.button>
+                )}
+
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.06 }}
+                  whileTap={{ scale: 0.92 }}
+                  onClick={() => setActiveTab('settings')}
+                  title={`${displayName} — Settings`}
+                  className="hidden sm:flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/85 bg-white/80 text-xs font-semibold text-[#0F1B31] hover:border-[#4A78B0] dark:border-white/15 dark:bg-[#0F1B35] dark:text-slate-200 dark:hover:border-[#6D9BD1] overflow-hidden"
+                >
+                  {user?.photoURL ? (
+                    <img src={user.photoURL} alt={displayName} className="h-full w-full object-cover" />
+                  ) : (
+                    avatarInitials
+                  )}
+                </motion.button>
+              </div>
+            </header>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="relative hidden sm:block w-56 md:w-72">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-              <input
-                type="text"
-                value={globalSearch}
-                onChange={(e) => setGlobalSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && activeTab !== 'overview') {
-                    setActiveTab('overview');
-                  }
-                }}
-                placeholder="Search cases, codes, or descriptions..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#11192B] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-500 dark:focus:bg-[#0B1120] transition-colors"
-              />
-            </div>
-
-            <ThemeToggle />
-
-            {activeTab !== 'new' && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('new')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white shadow-2xs hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>New Investigation</span>
-              </button>
+          <main className="mx-auto w-full max-w-[1680px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+            {workspaceError && (
+              <div className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50/90 px-4 py-3 text-sm text-rose-800 backdrop-blur-md dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
+                <span>{workspaceError}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadDashboard()}
+                  className="shrink-0 rounded-full border border-rose-300 bg-white px-3.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-400/40 dark:bg-transparent dark:text-rose-100 dark:hover:bg-rose-500/20"
+                >
+                  Retry
+                </button>
+              </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('settings')}
-              title={`${displayName} — Profile & Engine Settings`}
-              className="hidden sm:flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-slate-100 text-xs font-semibold text-slate-700 hover:border-blue-400 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-400 overflow-hidden"
-            >
-              {user?.photoURL ? (
-                <img src={user.photoURL} alt={displayName} className="h-full w-full object-cover" />
-              ) : (
-                avatarInitials
-              )}
-            </button>
-          </div>
-        </header>
-
-        <main className="mx-auto w-full max-w-[1360px] flex-1 p-6">
-          {workspaceError && (
-            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
-              <span>{workspaceError}</span>
-              <button
-                type="button"
-                onClick={() => void loadDashboard()}
-                className="shrink-0 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 dark:border-rose-400/40 dark:bg-transparent dark:text-rose-100 dark:hover:bg-rose-500/20"
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 12, scale: 0.995 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -8, scale: 0.995 }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
               >
-                Retry
-              </button>
-            </div>
-          )}
+                {activeTab === 'overview' && (
+                  <DashboardView
+                    data={dashboardData}
+                    loading={loadingDashboard}
+                    externalSearch={globalSearch}
+                    onExternalSearchChange={setGlobalSearch}
+                    onNewInvestigation={() => setActiveTab('new')}
+                    onQuickDropFiles={handleQuickStageFiles}
+                    onOpenInvestigation={handleOpenInvestigation}
+                    onExportInvestigation={(id) => void handleExportPdf(id)}
+                    onDeleteInvestigation={(id) => void handleDeleteInvestigation(id)}
+                  />
+                )}
 
-          {activeTab === 'overview' && (
-            <DashboardView
-              data={dashboardData}
-              loading={loadingDashboard}
-              externalSearch={globalSearch}
-              onExternalSearchChange={setGlobalSearch}
-              onNewInvestigation={() => setActiveTab('new')}
-              onQuickDropFiles={handleQuickStageFiles}
-              onOpenInvestigation={handleOpenInvestigation}
-              onExportInvestigation={(id) => void handleExportPdf(id)}
-              onDeleteInvestigation={(id) => void handleDeleteInvestigation(id)}
-            />
-          )}
+                {activeTab === 'new' && (
+                  <NewInvestigationView
+                    initialFiles={queuedQuickFiles}
+                    onConsumedInitialFiles={() => setQueuedQuickFiles([])}
+                    onSwitchToCompare={() => setActiveTab('compare')}
+                    onInvestigationCreated={handleInvestigationCreated}
+                  />
+                )}
 
-          {activeTab === 'new' && (
-            <NewInvestigationView
-              initialFiles={queuedQuickFiles}
-              onConsumedInitialFiles={() => setQueuedQuickFiles([])}
-              onSwitchToCompare={() => setActiveTab('compare')}
-              onInvestigationCreated={handleInvestigationCreated}
-            />
-          )}
+                {activeTab === 'compare' && (
+                  <CompareImagesView
+                    previousImages={(dashboardData?.evidenceItems ?? []).filter(
+                      (item) => item.modality === 'image'
+                    )}
+                  />
+                )}
 
-          {activeTab === 'compare' && (
-            <CompareImagesView
-              previousImages={(dashboardData?.evidenceItems ?? []).filter(
-                (item) => item.modality === 'image'
-              )}
-            />
-          )}
+                {activeTab === 'case' && (
+                  <CaseWorkspaceView
+                    investigations={dashboardData?.investigations ?? []}
+                    activeInvestigation={activeInvestigation}
+                    analystOrg={dbUser?.displayName || user?.displayName || 'TruthLens'}
+                    includeLimitations={dbUser?.includeLimitationsInExports ?? true}
+                    onSelectInvestigation={(id) => void loadInvestigation(id)}
+                    onInvestigationUpdated={(inv) => {
+                      setActiveInvestigation(inv);
+                      void loadDashboard();
+                    }}
+                    onDownloadPdf={(inv) => void handleExportPdf(inv)}
+                    onNewInvestigation={() => setActiveTab('new')}
+                  />
+                )}
 
-          {activeTab === 'case' && (
-            <CaseWorkspaceView
-              investigations={dashboardData?.investigations ?? []}
-              activeInvestigation={activeInvestigation}
-              analystOrg={dbUser?.displayName || user?.displayName || 'TruthLens'}
-              includeLimitations={dbUser?.includeLimitationsInExports ?? true}
-              onSelectInvestigation={(id) => void loadInvestigation(id)}
-              onInvestigationUpdated={(inv) => {
-                setActiveInvestigation(inv);
-                void loadDashboard();
-              }}
-              onDownloadPdf={(inv) => void handleExportPdf(inv)}
-              onNewInvestigation={() => setActiveTab('new')}
-            />
-          )}
-
-          {activeTab === 'settings' && <SettingsView />}
-        </main>
+                {activeTab === 'settings' && <SettingsView />}
+              </motion.div>
+            </AnimatePresence>
+          </main>
+        </div>
       </div>
-    </div>
+    </MotionConfig>
   );
 }

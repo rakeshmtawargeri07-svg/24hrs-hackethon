@@ -182,28 +182,28 @@ export function AuthModal({
             onClick={() => {
               if (!busy) onClose();
             }}
-            className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs dark:bg-black/75"
+            className="fixed inset-0 bg-[#020C21]/35 backdrop-blur-md dark:bg-black/75"
           />
 
           <motion.div
-            initial={{ opacity: 0, y: 10, scale: 0.98 }}
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.98 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-lg dark:border-slate-800 dark:bg-[#11192B]"
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="relative z-10 w-full max-w-md rounded-[28px] border border-white/85 bg-white/90 p-6 text-[#020C21] shadow-[0_24px_64px_rgba(11,26,50,0.18)] backdrop-blur-2xl dark:border-white/15 dark:bg-[#0B152A]/95 dark:text-slate-100"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2
                   id="auth-modal-title"
-                  className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50"
+                  className="text-lg font-bold tracking-tight text-slate-900 dark:text-white"
                 >
                   {mode === 'signin' ? 'Sign in to TruthLens' : 'Create your TruthLens account'}
                 </h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   {mode === 'signin'
-                    ? 'Access your forensic workspace, saved cases, and PDF reports.'
-                    : 'Start running multimodal forensics and saving investigation reports.'}
+                    ? 'Access your saved checks, visual comparisons, and PDF reports.'
+                    : 'Start checking photos, videos, audio, and text in seconds.'}
                 </p>
               </div>
               <button
@@ -211,21 +211,21 @@ export function AuthModal({
                 onClick={onClose}
                 disabled={busy}
                 aria-label="Close"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-white transition-colors"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-5 grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-[#0B1120]">
+            <div className="mt-5 grid grid-cols-2 gap-1 rounded-full border border-[#020C21]/10 bg-[#E6EDF6]/80 p-1 dark:border-white/10 dark:bg-[#060D1E]">
               <button
                 type="button"
                 onClick={() => switchMode('signin')}
                 disabled={busy}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   mode === 'signin'
-                    ? 'bg-blue-700 text-white dark:bg-sky-500 dark:text-slate-950'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    ? 'bg-[#0F1B31] text-white dark:bg-[#5F88B4] dark:text-white'
+                    : 'text-[#4D5B77] hover:text-[#020C21] dark:text-slate-400 dark:hover:text-white'
                 }`}
               >
                 Sign In
@@ -234,10 +234,10 @@ export function AuthModal({
                 type="button"
                 onClick={() => switchMode('signup')}
                 disabled={busy}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   mode === 'signup'
-                    ? 'bg-blue-700 text-white dark:bg-sky-500 dark:text-slate-950'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    ? 'bg-[#0F1B31] text-white dark:bg-[#5F88B4] dark:text-white'
+                    : 'text-[#4D5B77] hover:text-[#020C21] dark:text-slate-400 dark:hover:text-white'
                 }`}
               >
                 Sign Up
@@ -249,7 +249,7 @@ export function AuthModal({
                 type="button"
                 onClick={() => void handleGoogleSignIn()}
                 disabled={busy}
-                className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:hover:bg-slate-800/80 transition-colors disabled:opacity-60 whitespace-nowrap"
+                className="inline-flex w-full items-center justify-center gap-2.5 rounded-full border border-[#020C21]/15 bg-white/90 px-4 py-2.5 text-sm font-semibold text-[#020C21] hover:bg-white dark:border-white/15 dark:bg-[#0F1B35] dark:text-slate-100 dark:hover:bg-[#17284A] transition-colors disabled:opacity-60 whitespace-nowrap"
               >
                 {googleLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -261,11 +261,11 @@ export function AuthModal({
             </div>
 
             <div className="my-4 flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+              <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
               <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap">
                 or with email
               </span>
-              <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
+              <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
@@ -286,8 +286,8 @@ export function AuthModal({
                     setEmail(e.target.value);
                     if (errorMsg) setErrorMsg(null);
                   }}
-                  placeholder="analyst@example.com"
-                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-400"
+                  placeholder="you@example.com"
+                  className="mt-1.5 w-full rounded-xl border border-[#020C21]/12 bg-[#E6EDF6]/65 px-3.5 py-2.5 text-sm text-[#020C21] placeholder-[#59627E]/70 focus:border-[#4A78B0] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-[#060D1E] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-[#5F88B4]"
                 />
               </div>
 
@@ -311,7 +311,7 @@ export function AuthModal({
                       if (errorMsg) setErrorMsg(null);
                     }}
                     placeholder={mode === 'signup' ? 'At least 6 characters' : 'Enter your password'}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 pr-10 text-sm text-slate-900 placeholder-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-[#0B1120] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-sky-400"
+                    className="w-full rounded-xl border border-[#020C21]/12 bg-[#E6EDF6]/65 px-3.5 py-2.5 pr-10 text-sm text-[#020C21] placeholder-[#59627E]/70 focus:border-[#4A78B0] focus:bg-white focus:outline-none dark:border-white/15 dark:bg-[#060D1E] dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-[#5F88B4]"
                   />
                   <button
                     type="button"
@@ -327,7 +327,7 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400 transition-colors disabled:opacity-60 whitespace-nowrap"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#0F1B31] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1A2B45] dark:bg-[#5F88B4] dark:text-white dark:hover:bg-[#729BC7] transition-colors disabled:opacity-60 whitespace-nowrap"
               >
                 {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>

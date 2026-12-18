@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 import sharp from 'sharp';
 import { promisify } from 'util';
-import { ForensicClassification } from '../../db/schema.ts';
+import type { ForensicClassification } from '../../db/schema.ts';
 import {
   GEMINI_FAST_MODEL,
   GEMINI_MODEL,
@@ -17,7 +17,7 @@ import {
 } from '../geminiClient.ts';
 import { analyzeImageSpectrum } from '../signal/fft.ts';
 import { scanBufferProvenance } from '../signal/provenanceScanner.ts';
-import { AnalyzedFinding } from './imageForensics.ts';
+import type { AnalyzedFinding } from './imageForensics.ts';
 
 const execFileAsync = promisify(execFile);
 

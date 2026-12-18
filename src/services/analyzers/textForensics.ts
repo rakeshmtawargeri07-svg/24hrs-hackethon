@@ -1,7 +1,7 @@
 import { ThinkingLevel, Type } from '@google/genai';
 import mammoth from 'mammoth';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { ForensicClassification } from '../../db/schema.ts';
+import type { ForensicClassification } from '../../db/schema.ts';
 import {
   GEMINI_FAST_MODEL,
   GEMINI_MODEL,
@@ -10,8 +10,8 @@ import {
   parseGeminiJson,
   withRetry,
 } from '../geminiClient.ts';
-import { analyzeTextStylometry, TextStylometryMetrics } from '../signal/stylometry.ts';
-import { AnalyzedFinding } from './imageForensics.ts';
+import { analyzeTextStylometry, type TextStylometryMetrics } from '../signal/stylometry.ts';
+import type { AnalyzedFinding } from './imageForensics.ts';
 
 export type TextDetectionLabel =
   | 'HUMAN-WRITTEN'

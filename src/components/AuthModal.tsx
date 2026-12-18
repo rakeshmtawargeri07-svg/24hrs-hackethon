@@ -42,7 +42,7 @@ export function AuthModal({
   onClose,
   onAuthenticated,
 }: AuthModalProps) {
-  const { applySession } = useAuth();
+  const { applySession, authError, clearAuthError } = useAuth();
   const [mode, setMode] = useState<AuthModalMode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -53,6 +53,7 @@ export function AuthModal({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const busy = submitting || googleLoading;
+  const displayedError = errorMsg || authError;
 
   useEffect(() => {
     if (isOpen) {
@@ -77,12 +78,14 @@ export function AuthModal({
     setMode(next);
     setErrorMsg(null);
     setInfoMsg(null);
+    clearAuthError();
   };
 
   const handleGoogleSignIn = async () => {
     setGoogleLoading(true);
     setErrorMsg(null);
     setInfoMsg(null);
+    clearAuthError();
 
     try {
       const result = await signInWithGoogle();
@@ -208,7 +211,10 @@ export function AuthModal({
               </div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => {
+                  clearAuthError();
+                  onClose();
+                }}
                 disabled={busy}
                 aria-label="Close"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-white transition-colors"
@@ -341,13 +347,13 @@ export function AuthModal({
                 </span>
               </button>
 
-              {errorMsg && (
+              {displayedError && (
                 <p
                   role="alert"
                   className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-300"
                 >
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                  <span>{errorMsg}</span>
+                  <span>{displayedError}</span>
                 </p>
               )}
 

@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingPage } from './components/LandingPage';
 import { WorkspaceShell } from './components/WorkspaceShell';
-import { supabase } from './supabaseClient.js';
+import {
+  clearPendingOAuthFlag,
+  consumePendingOAuthRedirect,
+  getInitialOAuthError,
+  hasInitialOAuthSuccessParams,
+  supabase,
+} from './supabaseClient.js';
 
 const PRIVATE_PATHS = new Set([
   '/dashboard',
@@ -79,7 +85,8 @@ function ProtectedWorkspace({
 }
 
 function TruthLensRoot() {
-  const { user, loading } = useAuth();
+  const { user, loading, authError, clearAuthError } = useAuth();
+  const handledInitialOAuthErrorRef = useRef(false);
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
   const [showWorkspace, setShowWorkspace] = useState<boolean>(() =>
     PRIVATE_PATHS.has(window.location.pathname)
@@ -156,16 +163,38 @@ function TruthLensRoot() {
     }
 
     if (loading) return;
+
+    if (
+      !user &&
+      authError &&
+      !handledInitialOAuthErrorRef.current &&
+      (Boolean(getInitialOAuthError()) || pathname === '/auth/callback')
+    ) {
+      handledInitialOAuthErrorRef.current = true;
+      clearPendingOAuthFlag();
+      window.history.replaceState(null, '', '/login');
+      setPathname('/login');
+      return;
+    }
+
     if (!user && (showWorkspace || PRIVATE_PATHS.has(pathname))) {
       redirectToLogin();
       return;
     }
-    if (user && hasOAuthParams) {
+
+    const returningFromOAuth =
+      user &&
+      (hasOAuthParams ||
+        hasInitialOAuthSuccessParams() ||
+        consumePendingOAuthRedirect() ||
+        pathname.startsWith('/auth/callback'));
+
+    if (returningFromOAuth) {
       window.history.replaceState(null, '', '/');
       setPathname('/');
       setShowWorkspace(true);
     }
-  }, [loading, user, showWorkspace, pathname, redirectToLogin]);
+  }, [loading, user, authError, showWorkspace, pathname, redirectToLogin]);
 
   const enterWorkspace = useCallback(async () => {
     const { data } = await supabase.auth.getSession();
@@ -176,6 +205,14 @@ function TruthLensRoot() {
     navigate('/', true);
     setShowWorkspace(true);
   }, [navigate, redirectToLogin]);
+
+  if (pathname.startsWith('/auth/oauth-popup')) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-2 bg-[#0B1120] text-sm font-medium text-slate-100">
+        <span>Connecting to Google...</span>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -204,6 +241,7 @@ function TruthLensRoot() {
     <LandingPage
       initialAuthModal={initialAuthModal}
       onCloseAuthModal={() => {
+        clearAuthError();
         if (pathname === '/login' || pathname === '/signup') {
           navigate('/', true);
         }

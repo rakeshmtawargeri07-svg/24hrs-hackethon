@@ -9,8 +9,8 @@ import {
   parseGeminiJson,
   withRetry,
 } from '../geminiClient.ts';
-import { analyzeImageSpectrum, ImageSpectralMetrics } from '../signal/fft.ts';
-import { ProvenanceScanResult, scanBufferProvenance } from '../signal/provenanceScanner.ts';
+import { analyzeImageSpectrum, type ImageSpectralMetrics } from '../signal/fft.ts';
+import { type ProvenanceScanResult, scanBufferProvenance } from '../signal/provenanceScanner.ts';
 
 export type ImageComparisonVerdict =
   | 'AI-GENERATED'

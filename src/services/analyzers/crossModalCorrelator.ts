@@ -1,5 +1,5 @@
 import { ThinkingLevel, Type } from '@google/genai';
-import { EvidenceModality, ForensicClassification } from '../../db/schema.ts';
+import type { EvidenceModality, ForensicClassification } from '../../db/schema.ts';
 import {
   GEMINI_FAST_MODEL,
   GEMINI_MODEL,

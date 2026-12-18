@@ -84,6 +84,7 @@ const upload = multer({
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', true);
   const PORT =
     process.env.NODE_ENV === 'production' ? Number(process.env.PORT) || 3000 : 3000;
 
@@ -97,6 +98,65 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, service: 'TruthLens Forensics API' });
+  });
+
+  // Short-lived in-memory OAuth callback relay for iframe popups when COOP or storage partitioning severs window.opener/localStorage
+  const oauthRelayStore = new Map<string, { search: string; hash: string; createdAt: number }>();
+  const OAUTH_RELAY_TTL_MS = 2 * 60 * 1000;
+  const isValidRelayId = (val: unknown): val is string =>
+    typeof val === 'string' && /^[a-zA-Z0-9_-]{12,64}$/.test(val);
+  const sweepOAuthRelayStore = () => {
+    const cutoff = Date.now() - OAUTH_RELAY_TTL_MS;
+    for (const [key, entry] of oauthRelayStore.entries()) {
+      if (entry.createdAt < cutoff) {
+        oauthRelayStore.delete(key);
+      }
+    }
+  };
+  const readCookie = (cookieHeader: string | undefined, name: string): string | null => {
+    if (!cookieHeader) return null;
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx < 0) continue;
+      if (part.slice(0, idx).trim() === name) {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      }
+    }
+    return null;
+  };
+
+  app.post('/api/auth/oauth-relay', (req, res) => {
+    sweepOAuthRelayStore();
+    const { relayId, search, hash } = req.body ?? {};
+    if (!isValidRelayId(relayId)) {
+      return res.status(400).json({ error: 'Invalid relay ID.' });
+    }
+    oauthRelayStore.set(relayId, {
+      search: typeof search === 'string' ? search.slice(0, 4096) : '',
+      hash: typeof hash === 'string' ? hash.slice(0, 4096) : '',
+      createdAt: Date.now(),
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/auth/oauth-relay/:relayId', (req, res) => {
+    sweepOAuthRelayStore();
+    const { relayId } = req.params;
+    if (!isValidRelayId(relayId)) {
+      return res.status(400).json({ error: 'Invalid relay ID.' });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    const entry = oauthRelayStore.get(relayId);
+    if (!entry) {
+      return res.json({ ready: false });
+    }
+    oauthRelayStore.delete(relayId);
+    return res.json({
+      ready: true,
+      search: entry.search,
+      hash: entry.hash,
+    });
   });
 
   // Honest detection engines, weights, and dataset availability status
@@ -756,8 +816,58 @@ async function startServer() {
     }
   });
 
-  // Lightweight OAuth callback relay for Supabase Google OAuth popups
-  app.get(['/auth/callback', '/auth/callback/'], (_req, res) => {
+  // Synchronous popup bootstrapper: preserves user-click activation and binds a top-level relay cookie
+  app.get(['/auth/oauth-popup', '/auth/oauth-popup/'], (req, res) => {
+    const relayParam = typeof req.query.relay === 'string' ? req.query.relay : '';
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    if (isValidRelayId(relayParam)) {
+      res.setHeader(
+        'Set-Cookie',
+        `tl_oauth_relay=${encodeURIComponent(relayParam)}; Path=/; Max-Age=300; HttpOnly; SameSite=Lax${
+          isHttps ? '; Secure' : ''
+        }`
+      );
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Connecting to Google…</title>
+  </head>
+  <body style="font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 100vh; margin: 0; background: #0B1120; color: #F8FAFC;">
+    <p style="font-size: 14px; font-weight: 500; margin: 0;">Connecting to Google…</p>
+    <p style="font-size: 12px; color: #94A3B8; margin: 0;">You will be redirected automatically.</p>
+  </body>
+</html>`);
+  });
+
+  // Lightweight OAuth callback relay for Supabase Google OAuth (both popup and full-page redirect)
+  app.get(['/auth/callback', '/auth/callback/'], (req, res) => {
+    const rawRelayCookie = readCookie(req.headers.cookie, 'tl_oauth_relay');
+    const relayId = isValidRelayId(rawRelayCookie) ? rawRelayCookie : '';
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+
+    if (rawRelayCookie !== null) {
+      res.setHeader(
+        'Set-Cookie',
+        `tl_oauth_relay=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${isHttps ? '; Secure' : ''}`
+      );
+    }
+
+    // If the relay cookie was present and query params already arrived on the server, store immediately
+    const serverQueryIdx = req.originalUrl.indexOf('?');
+    const serverSearch = serverQueryIdx >= 0 ? req.originalUrl.slice(serverQueryIdx) : '';
+    if (relayId && (serverSearch.includes('code=') || serverSearch.includes('error='))) {
+      sweepOAuthRelayStore();
+      oauthRelayStore.set(relayId, {
+        search: serverSearch,
+        hash: '',
+        createdAt: Date.now(),
+      });
+    }
+
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     res.send(`<!doctype html>
@@ -770,6 +880,7 @@ async function startServer() {
     <p style="font-size: 14px;">Completing Google sign-in…</p>
     <script>
       (function () {
+        var relayId = ${JSON.stringify(relayId)};
         var payload = {
           type: 'SUPABASE_OAUTH_CALLBACK',
           search: window.location.search || '',
@@ -785,16 +896,40 @@ async function startServer() {
             ch.close();
           }
         } catch (e) {}
-        var isPopup = (window.opener && !window.opener.closed) || window.name === 'truthlens_google_oauth';
-        if (window.opener && !window.opener.closed) {
+        var hasOpener = Boolean(window.opener && !window.opener.closed);
+        if (hasOpener) {
           try {
-            window.opener.postMessage(payload, '*');
-          } catch (e) {}
+            window.opener.postMessage(payload, window.location.origin);
+          } catch (e) {
+            try {
+              window.opener.postMessage(payload, '*');
+            } catch (e2) {}
+          }
         }
+        var isPopup = hasOpener || window.name === 'truthlens_google_oauth' || Boolean(relayId);
         if (isPopup) {
-          setTimeout(function () {
-            window.close();
-          }, 150);
+          var closePopup = function () {
+            setTimeout(function () {
+              window.close();
+            }, 120);
+          };
+          if (relayId && typeof fetch === 'function') {
+            Promise.race([
+              fetch('/api/auth/oauth-relay', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  relayId: relayId,
+                  search: payload.search,
+                  hash: payload.hash
+                }),
+                keepalive: true
+              }).catch(function () {}),
+              new Promise(function (resolve) { setTimeout(resolve, 600); })
+            ]).then(closePopup);
+          } else {
+            closePopup();
+          }
         } else {
           window.location.replace('/' + (window.location.search || '') + (window.location.hash || ''));
         }

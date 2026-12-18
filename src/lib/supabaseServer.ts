@@ -1,4 +1,4 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { SUPABASE_PUBLIC_KEY, supabaseProjectUrl } from '../supabaseClient.js';
 
 const baseUrl = (process.env.SUPABASE_URL || supabaseProjectUrl).replace(

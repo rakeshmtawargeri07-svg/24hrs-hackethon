@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { getOrCreateUser } from '../db/users.ts';
 import { createUserSupabaseClient, serverSupabaseAuth } from '../lib/supabaseServer.ts';
 import type { UserProfile } from '../types/forensics.ts';

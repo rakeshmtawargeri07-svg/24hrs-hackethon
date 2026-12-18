@@ -1,7 +1,7 @@
 import type { Session, User as SupabaseUser } from '@supabase/supabase-js';
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiFetch } from '../lib/api';
-import { supabase } from '../supabaseClient.js';
+import { getInitialOAuthError, supabase } from '../supabaseClient.js';
 import { UserProfile } from '../types/forensics';
 
 export interface AuthUser {
@@ -71,6 +71,18 @@ export function formatSupabaseAuthError(err: unknown): string {
   if (lower.includes('provider is not enabled') || lower.includes('unsupported provider')) {
     return 'Google sign-in is not enabled in your Supabase project yet. Enable the Google provider in Supabase Authentication -> Providers.';
   }
+  if (lower.includes('redirect_uri_mismatch') || lower.includes('redirect url')) {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return origin
+      ? `Add "${origin}/auth/callback" to your Supabase Authentication -> URL Configuration -> Redirect URLs and try again.`
+      : 'This deployment URL is not in your Supabase Redirect URLs allowlist.';
+  }
+  if (lower.includes('code verifier') || lower.includes('bad_oauth_state')) {
+    return 'Google sign-in session verification failed. Ensure this deployment URL is listed in Supabase Redirect URLs and try again.';
+  }
+  if (lower.includes('access_denied')) {
+    return 'Google sign-in was cancelled or denied.';
+  }
 
   return raw || 'Authentication failed. Please try again.';
 }
@@ -92,7 +104,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [dbUser, setDbUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(() => {
+    const initialErr = getInitialOAuthError();
+    return initialErr ? formatSupabaseAuthError(new Error(initialErr)) : null;
+  });
 
   const syncProfile = useCallback(async (authUser: AuthUser | null, throwOnError = false) => {
     if (!authUser) {

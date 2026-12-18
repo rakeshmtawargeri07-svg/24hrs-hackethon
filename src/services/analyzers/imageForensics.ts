@@ -1,7 +1,7 @@
 import { ThinkingLevel, Type } from '@google/genai';
 import exifr from 'exifr';
 import sharp from 'sharp';
-import { ForensicClassification, FindingRegion } from '../../db/schema.ts';
+import type { ForensicClassification, FindingRegion } from '../../db/schema.ts';
 import {
   GEMINI_FAST_MODEL,
   GEMINI_MODEL,
@@ -10,8 +10,8 @@ import {
   parseGeminiJson,
   withRetry,
 } from '../geminiClient.ts';
-import { analyzeImageSpectrum, ImageSpectralMetrics } from '../signal/fft.ts';
-import { ProvenanceScanResult, scanBufferProvenance } from '../signal/provenanceScanner.ts';
+import { analyzeImageSpectrum, type ImageSpectralMetrics } from '../signal/fft.ts';
+import { type ProvenanceScanResult, scanBufferProvenance } from '../signal/provenanceScanner.ts';
 
 export interface AnalyzedFinding {
   whatDetected: string;
